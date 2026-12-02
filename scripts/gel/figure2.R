@@ -33,26 +33,27 @@
 #   Panel D (row 2, 33%) — log2(TPM+1) boxplot for STX16 (the only predicted
 #             frameshift among the insT events), GEL cases vs controls.
 #   Panel E (row 3, full width) — insT LASSO P(case) by RNU4-2 variant group
-#             (insT T-loop, non-insT T-loop, Stem III, n.72_73del, biallelic
-#             RNU4-2, matched controls; boxplot + jitter) with an added
+#             (held-out insT T-loop, non-insT T-loop, Stem III, n.72_73del,
+#             biallelic RNU4-2, held-out matched controls; no training sample
+#             is shown; boxplot + jitter) with an added
 #             "WB unmatched controls" category (violin, no jitter -- ~5984
 #             QC-pass whole-blood controls scored by
 #             score_gel_controls_insT.R, $ctrl_prob_hist in
 #             gel_controls_insT_robustness.rds).
 #
 # Inputs:
-#   outputs/loo_results_insT_lasso.rds
-#   outputs/gel_controls_insT_robustness.rds
+#   outputs/strict_featsel/loo_results_insT_lasso_strict.rds
+#   outputs/strict_featsel/gel_controls_insT_robustness.rds
 #   outputs/psi_matrix.rds
 #   outputs/nava_psi_matrix.rds
-#   outputs/gel_controls_psi_cand_pool.rds
-#   outputs/a5ss_candidate_full_table.csv
+#   outputs/strict_featsel/gel_controls_psi_strict_pool.rds
+#   outputs/strict_featsel/a5ss_candidate_table_insT.csv
 #   data/salmon_quant_paths.csv
 #   data/biallelic_rnu42_platekeys.txt
 #
 # Outputs:
-#   outputs/figures/figure2.pdf
-#   outputs/figure2_summary.rds  (airlock-safe aggregate stats)
+#   outputs/strict_featsel/figures/figure2.pdf
+#   outputs/strict_featsel/figure2_summary.rds  (airlock-safe aggregate stats)
 #
 # Run from workspace root: pixi run Rscript scripts/gel/figure2.R
 #
@@ -99,22 +100,22 @@ suppressPackageStartupMessages({
 GEL_PSI_PATH  <- Sys.getenv("GEL_PSI",  "outputs/psi_matrix.rds")
 NAVA_PSI_PATH <- Sys.getenv("NAVA_PSI", "outputs/nava_psi_matrix.rds")
 
-OUT_DIR_FIG  <- "outputs/figures"
+OUT_DIR_FIG  <- "outputs/strict_featsel/figures"
 OUT_FIG_2    <- file.path(OUT_DIR_FIG, "figure2.pdf")
-OUT_SUMMARY  <- "outputs/figure2_summary.rds"
+OUT_SUMMARY  <- "outputs/strict_featsel/figure2_summary.rds"
 
 WB_RMATS_DIR   <- Sys.getenv("GEL_RMATS_DIR",   "data/rmats")
 FASTA_PATH     <- Sys.getenv("FASTA_PATH",
   "/public_data_resources/reference/GRCh38/GRCh38Decoy_no_alt.fa")
-CACHE_DIR_F2   <- "outputs/figure2_cache"
+CACHE_DIR_F2   <- "outputs/strict_featsel/figure2_cache"
 
 INST_HGVS          <- "n.64_65insT"
 HGVS_DEL72       <- "n.72_73del"
-INST_LOO_PATH    <- Sys.getenv("INST_LOO_RDS",    "outputs/loo_results_insT_lasso.rds")
-INST_ROB_PATH    <- Sys.getenv("INST_ROB",       "outputs/gel_controls_insT_robustness.rds")
-CAND_POOL_PATH   <- Sys.getenv("CAND_POOL",      "outputs/gel_controls_psi_cand_pool.rds")
+INST_LOO_PATH    <- Sys.getenv("INST_LOO_RDS",    "outputs/strict_featsel/loo_results_insT_lasso_strict.rds")
+INST_ROB_PATH    <- Sys.getenv("INST_ROB",       "outputs/strict_featsel/gel_controls_insT_robustness.rds")
+CAND_POOL_PATH   <- Sys.getenv("CAND_POOL",      "outputs/strict_featsel/gel_controls_psi_strict_pool.rds")
 BIALLELIC_FILE   <- Sys.getenv("BIALLELIC_FILE", "data/biallelic_rnu42_platekeys.txt")
-ANNOT_PATH       <- Sys.getenv("ANNOT_CSV",      "outputs/a5ss_candidate_full_table.csv")
+ANNOT_PATH       <- Sys.getenv("ANNOT_CSV",      "outputs/strict_featsel/a5ss_candidate_table_insT.csv")
 QUANT_PATHS_CSV  <- Sys.getenv("QUANT_PATHS",    "data/salmon_quant_paths.csv")
 GENO_FILE        <- Sys.getenv("GENO_CSV",        "data/sample_genotype.csv")
 NAVA_SEV_FILE    <- Sys.getenv("NAVA_SEV",        "outputs/nava_severity_labels.csv")
@@ -243,15 +244,20 @@ per_case$hgvs <- unname(hgvs_lookup[per_case$sample_id])
 stopifnot("Some cases missing HGVS from hgvs_lookup" = !anyNA(per_case$hgvs))
 per_case$is_inst <- per_case$cohort == "GEL" & per_case$hgvs == INST_HGVS
 
-pub_theme <- theme_classic(base_size = 9) +
+# ---- Text size: one size for all text in every panel (except panel tags) ----
+# geom_text/annotate sizes are in mm, hence the / .pt conversion.
+TXT_PT   <- 7
+TXT_GEOM <- TXT_PT / ggplot2::.pt
+
+pub_theme <- theme_classic(base_size = TXT_PT) +
   theme(panel.grid.minor = element_blank(),
         strip.background = element_blank(),
-        strip.text       = element_text(size = 9, face = "bold"),
-        axis.text        = element_text(size = 9),
-        axis.title       = element_text(size = 9),
-        plot.title       = element_text(size = 9),
-        legend.title     = element_text(size = 9),
-        legend.text      = element_text(size = 9),
+        strip.text       = element_text(size = TXT_PT, face = "plain"),
+        axis.text        = element_text(size = TXT_PT),
+        axis.title       = element_text(size = TXT_PT),
+        plot.title       = element_text(size = TXT_PT),
+        legend.title     = element_text(size = TXT_PT),
+        legend.text      = element_text(size = TXT_PT),
         plot.margin      = margin(2, 2, 2, 2))
 
 # ---- Helpers shared across panels ------------------------------------------
@@ -363,7 +369,9 @@ cat(sprintf("Biallelic: %d/%d platekeys found in cand pool\n",
 bial_gel_x  <- bb_logit(ctrl_pool$ijc[biallelic_in_pool, insT_gel_ev, drop = FALSE],
                          ctrl_pool$sjc[biallelic_in_pool, insT_gel_ev, drop = FALSE])
 bial_orient <- sweep(sweep(bial_gel_x, 2, insT_mu_gel, "-"), 2, insT_dir_v, "*")
-bial_lp        <- as.numeric(bial_orient %*% insT_beta) + insT_icept
+# Event not detected in a 6k batch -> no deviation from ctrl mean, as
+# lasso_prob() in score_gel_controls_insT.R
+bial_lp        <- as.numeric(replace(bial_orient, is.na(bial_orient), 0) %*% insT_beta) + insT_icept
 bial_prob      <- setNames(sigmoid(bial_lp), biallelic_in_pool)
 bial_score_insT <- setNames(rowSums(bial_orient, na.rm = TRUE), biallelic_in_pool)
 cat(sprintf("Biallelic insT P(case) range [%.3f, %.3f]  score range [%.3f, %.3f]\n",
@@ -372,7 +380,7 @@ cat(sprintf("Biallelic insT P(case) range [%.3f, %.3f]  score range [%.3f, %.3f]
 
 # ============================================================================
 # NEW PANEL A: insT-specific LASSO coefficient bar (moved from figure1.R
-# panel E). K selected coefficients from loo_results_insT_lasso.rds, ordered
+# panel E). K selected coefficients from loo_results_insT_lasso_strict.rds, ordered
 # by coef magnitude descending.
 # ============================================================================
 gene_insT_a    <- insT_cand$GeneSymbol[insT_sel_idx]
@@ -394,7 +402,7 @@ fig2_panelA <- ggplot(coef_insT_df, aes(x = gene_lab, y = coef)) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   labs(x = NULL, y = "LASSO coef (lambda.1se)") +
   pub_theme +
-  theme(axis.text.x  = element_text(size = 9, face = "italic",
+  theme(axis.text.x  = element_text(size = TXT_PT, face = "italic",
                                     angle = 45, hjust = 1),
         plot.margin  = margin(12, 4, 12, 4))
 
@@ -429,35 +437,41 @@ prob_ho_gel_insT  <- per_case_insT_b$prob_full[per_case_insT_b$cohort == "GEL"  
                                                 per_case_insT_b$set   == "holdout"]
 prob_ho_nava_insT <- per_case_insT_b$prob_full[per_case_insT_b$cohort == "Nava" &
                                                 per_case_insT_b$set   == "holdout"]
+# Held-out matched controls (never used in any selection step)
+ho_eval_insT <- insT_loo$ho_eval
+stopifnot("insT RDS missing ho_eval (held-out controls)" = is.data.frame(ho_eval_insT))
+pr_ctrl_ho_gel_insT  <- ho_eval_insT$prob[ho_eval_insT$cohort == "GEL"  & ho_eval_insT$group == "control"]
+pr_ctrl_ho_nava_insT <- ho_eval_insT$prob[ho_eval_insT$cohort == "Nava" & ho_eval_insT$group == "control"]
+stopifnot(length(pr_ctrl_ho_gel_insT) > 0L, length(pr_ctrl_ho_nava_insT) > 0L)
 
+grp_ctrl_tr_b <- "matched controls (train)"; grp_case_tr_b <- "n.64_65insT (train)"
+grp_ctrl_ho_b <- "matched controls (holdout)"; grp_case_ho_b <- "n.64_65insT (holdout)"
 b_df <- rbind(
-  data.frame(cohort = "GEL",  group = "matched controls",
-             prob = pr_ctrl_gel_insT,    stringsAsFactors = FALSE),
-  data.frame(cohort = "GEL",  group = "n.64_65insT (train)",
-             prob = pr_case_tr_gel_insT, stringsAsFactors = FALSE),
-  data.frame(cohort = "GEL",  group = "n.64_65insT (holdout)",
-             prob = prob_ho_gel_insT,    stringsAsFactors = FALSE),
-  data.frame(cohort = "Nava", group = "matched controls",
-             prob = pr_ctrl_nava_insT,   stringsAsFactors = FALSE),
-  data.frame(cohort = "Nava", group = "n.64_65insT (train)",
-             prob = pr_case_tr_nava_insT,stringsAsFactors = FALSE),
-  data.frame(cohort = "Nava", group = "n.64_65insT (holdout)",
-             prob = prob_ho_nava_insT,   stringsAsFactors = FALSE)
+  data.frame(cohort = "GEL",  group = grp_ctrl_tr_b, prob = pr_ctrl_gel_insT,     stringsAsFactors = FALSE),
+  data.frame(cohort = "GEL",  group = grp_case_tr_b, prob = pr_case_tr_gel_insT,  stringsAsFactors = FALSE),
+  data.frame(cohort = "GEL",  group = grp_ctrl_ho_b, prob = pr_ctrl_ho_gel_insT,  stringsAsFactors = FALSE),
+  data.frame(cohort = "GEL",  group = grp_case_ho_b, prob = prob_ho_gel_insT,     stringsAsFactors = FALSE),
+  data.frame(cohort = "Nava", group = grp_ctrl_tr_b, prob = pr_ctrl_nava_insT,    stringsAsFactors = FALSE),
+  data.frame(cohort = "Nava", group = grp_case_tr_b, prob = pr_case_tr_nava_insT, stringsAsFactors = FALSE),
+  data.frame(cohort = "Nava", group = grp_ctrl_ho_b, prob = pr_ctrl_ho_nava_insT, stringsAsFactors = FALSE),
+  data.frame(cohort = "Nava", group = grp_case_ho_b, prob = prob_ho_nava_insT,    stringsAsFactors = FALSE)
 )
 b_df$group  <- factor(b_df$group,
-                      levels = c("matched controls", "n.64_65insT (train)", "n.64_65insT (holdout)"))
+                      levels = c(grp_ctrl_tr_b, grp_case_tr_b, grp_ctrl_ho_b, grp_case_ho_b))
 b_df$cohort <- factor(b_df$cohort, levels = c("GEL", "Nava"),
                       labels = c(WB_LAB, LY_LAB))
 b_df$colour_class <- ifelse(
-  b_df$group == "matched controls", "matched controls",
+  b_df$group %in% c(grp_ctrl_tr_b, grp_ctrl_ho_b), "matched controls",
   paste("ReNU", as.character(b_df$cohort)))
 renu_wb_lab_b <- paste("ReNU", WB_LAB)
 renu_ly_lab_b <- paste("ReNU", LY_LAB)
 
 # Mann-Whitney U p-value + AUC (rank-based, threshold-free -- same formula
-# as auc_two_sample() in loo_evaluate_insT_lasso.R) for train-vs-matched-
-# controls and holdout-vs-matched-controls, per cohort. BH-adjusted jointly
-# across all 4 tests (consistent with figure_s5.R/figure_s6.R convention).
+# as auc_two_sample() in strict_featsel_insT_lasso.R): training cases vs
+# training controls, held-out controls vs training controls, and held-out
+# cases vs training controls, per cohort (every group vs its cohort's
+# training controls). BH-adjusted jointly across all 6 tests
+# (figure_s5.R/figure_s6.R convention).
 auc_two_sample <- function(case_scores, ctrl_scores) {
   case_scores <- case_scores[!is.na(case_scores)]
   ctrl_scores <- ctrl_scores[!is.na(ctrl_scores)]
@@ -468,10 +482,12 @@ auc_two_sample <- function(case_scores, ctrl_scores) {
 }
 
 panelB_tests <- list(
-  list(cohort = WB_LAB, set = "train",   x2 = 2, case = pr_case_tr_gel_insT,  ctrl = pr_ctrl_gel_insT),
-  list(cohort = WB_LAB, set = "holdout", x2 = 3, case = prob_ho_gel_insT,     ctrl = pr_ctrl_gel_insT),
-  list(cohort = LY_LAB, set = "train",   x2 = 2, case = pr_case_tr_nava_insT, ctrl = pr_ctrl_nava_insT),
-  list(cohort = LY_LAB, set = "holdout", x2 = 3, case = prob_ho_nava_insT,    ctrl = pr_ctrl_nava_insT)
+  list(cohort = WB_LAB, grp = "train cases",      x = 2, case = pr_case_tr_gel_insT,  ctrl = pr_ctrl_gel_insT),
+  list(cohort = WB_LAB, grp = "holdout controls", x = 3, case = pr_ctrl_ho_gel_insT,  ctrl = pr_ctrl_gel_insT),
+  list(cohort = WB_LAB, grp = "holdout cases",    x = 4, case = prob_ho_gel_insT,     ctrl = pr_ctrl_gel_insT),
+  list(cohort = LY_LAB, grp = "train cases",      x = 2, case = pr_case_tr_nava_insT, ctrl = pr_ctrl_nava_insT),
+  list(cohort = LY_LAB, grp = "holdout controls", x = 3, case = pr_ctrl_ho_nava_insT, ctrl = pr_ctrl_nava_insT),
+  list(cohort = LY_LAB, grp = "holdout cases",    x = 4, case = prob_ho_nava_insT,    ctrl = pr_ctrl_nava_insT)
 )
 panelB_p   <- vapply(panelB_tests, function(t)
   wilcox.test(t$case, t$ctrl, exact = FALSE)$p.value, numeric(1L))
@@ -480,56 +496,61 @@ panelB_p_adj <- p.adjust(panelB_p, method = "BH")
 
 for (i in seq_along(panelB_tests)) {
   t <- panelB_tests[[i]]
-  cat(sprintf("Panel B %s %s vs matched controls: p=%.3e (BH=%.3e) AUC=%.3f n_case=%d n_ctrl=%d\n",
-              t$cohort, t$set, panelB_p[i], panelB_p_adj[i], panelB_auc[i],
+  cat(sprintf("Panel B %s %s vs training controls: p=%.3e (BH=%.3e) AUC=%.3f n=%d n_ctrl=%d\n",
+              t$cohort, t$grp, panelB_p[i], panelB_p_adj[i], panelB_auc[i],
               length(t$case[!is.na(t$case)]), length(t$ctrl[!is.na(t$ctrl)])))
 }
 
-format_p_auc <- function(p, auc) sprintf('%s * "," ~ AUC == %.2f', format_p_sci(p), auc)
 
-# Two brackets per facet (ctrl-vs-train, ctrl-vs-holdout), stacked at
-# different heights so they don't overlap; y-axis extended above 1 to fit.
+# p-value directly above each compared group (no brackets; the legend states
+# the reference is the cohort's training controls). y-axis extended above 1.
 panelB_ann <- data.frame(
   cohort = factor(vapply(panelB_tests, `[[`, character(1L), "cohort"),
                   levels = c(WB_LAB, LY_LAB), labels = c(WB_LAB, LY_LAB)),
-  x    = 1,
-  xend = vapply(panelB_tests, `[[`, numeric(1L), "x2"),
-  y    = ifelse(vapply(panelB_tests, `[[`, character(1L), "set") == "train", 1.06, 1.16),
-  label = mapply(format_p_auc, panelB_p_adj, panelB_auc),
+  x     = vapply(panelB_tests, `[[`, numeric(1L), "x"),
+  # held-out controls sit near 0, so their label goes just above them
+  y     = ifelse(vapply(panelB_tests, `[[`, character(1L), "grp") == "holdout controls", 0.2, 1.06),
+  label = vapply(panelB_p_adj, format_p_sci, character(1L)),   # AUC printed to console only
+  stringsAsFactors = FALSE
+)
+# "train" / "holdout" header over each pair of columns
+panelB_hdr <- data.frame(
+  cohort = factor(rep(c(WB_LAB, LY_LAB), each = 2L), levels = c(WB_LAB, LY_LAB)),
+  x      = rep(c(1.5, 3.5), 2L),
+  label  = rep(c("train", "holdout"), 2L),
   stringsAsFactors = FALSE
 )
 
 fig2_panelB <- ggplot(b_df, aes(x = group, y = prob, colour = colour_class)) +
-  # Holdout group is only n=2/3 per cohort -- show points with a median
+  # Holdout groups are only n=2/3 per cohort -- show points with a median
   # crossbar instead of a boxplot (IQR undefined at n<=3).
-  geom_boxplot(data = function(d) d[d$group != "n.64_65insT (holdout)", ],
+  geom_boxplot(data = function(d) d[!d$group %in% c(grp_ctrl_ho_b, grp_case_ho_b), ],
                fill = NA, outlier.shape = NA,
                width = 0.45, linewidth = 0.3) +
-  stat_summary(data = function(d) d[d$group == "n.64_65insT (holdout)", ],
+  stat_summary(data = function(d) d[d$group %in% c(grp_ctrl_ho_b, grp_case_ho_b), ],
                fun = median, geom = "crossbar",
                width = 0.45, fatten = 0, linewidth = 0.3) +
   geom_jitter(width = 0.13, size = 0.85, alpha = 0.75) +
-  geom_segment(data = panelB_ann, aes(x = x, xend = xend, y = y, yend = y),
-              colour = "grey30", linewidth = 0.35, inherit.aes = FALSE) +
-  geom_text(data = panelB_ann, aes(x = (x + xend) / 2, y = y * 1.02, label = label),
-           parse = TRUE, size = 2.2, colour = "grey20", hjust = 0.5, inherit.aes = FALSE) +
+  geom_text(data = panelB_hdr, aes(x = x, y = 1.18, label = label), vjust = 0,
+            size = TXT_GEOM, colour = "grey20", inherit.aes = FALSE) +
+  geom_text(data = panelB_ann, aes(x = x, y = y, label = label), vjust = 0,
+           parse = TRUE, size = TXT_GEOM, colour = "grey20", hjust = 0.5, inherit.aes = FALSE) +
   scale_colour_manual(values = setNames(
                         c(PAL_CTRL, PAL_WB, PAL_LY),
                         c("matched controls", renu_wb_lab_b, renu_ly_lab_b)),
                       name = NULL, guide = "none") +
-  scale_y_continuous(limits = c(0, 1.25), breaks = c(0, 0.25, 0.5, 0.75, 1),
+  scale_y_continuous(limits = c(0, 1.28), breaks = c(0, 0.25, 0.5, 0.75, 1),
                      expand = expansion(mult = c(0.02, 0.02))) +
-  # Display-only relabel (line breaks) so the x-axis text can sit
-  # horizontal instead of angled -- underlying group values (used above for
-  # the Wilcoxon/AUC tests) are unchanged.
-  scale_x_discrete(labels = c("matched controls"       = "matched\ncontrols",
-                              "n.64_65insT (train)"    = "n.64_65insT\n(train)",
-                              "n.64_65insT (holdout)"  = "n.64_65insT\n(holdout)")) +
+  # Display-only relabel: train/holdout shown as a header above the columns
+  # -- underlying group values (used above for the tests) are unchanged.
+  scale_x_discrete(labels = c("matched controls (train)"   = "controls",
+                              "n.64_65insT (train)"        = "n.64_65insT",
+                              "matched controls (holdout)" = "controls",
+                              "n.64_65insT (holdout)"      = "n.64_65insT")) +
   facet_wrap(~ cohort, nrow = 1L) +
   labs(x = NULL, y = "insT LASSO predicted P(case)") +
   pub_theme +
-  theme(axis.text.x = element_text(angle = 0, hjust = 0.5, size = 9),
-        strip.text   = element_text(size = 9, face = "plain"))
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))   # as Panel A
 
 # ============================================================================
 # NEW PANEL E: insT LASSO P(case) by RNU4-2 variant group, combined with the
@@ -540,11 +561,12 @@ fig2_panelB <- ggplot(b_df, aes(x = group, y = prob, colour = colour_class)) +
 # Group 3: n.72_73del -- position 72-73, outside both T-loop [63-70] and Stem III
 #           [75-79]; n=2 (confirmed via diagnostic print -- both carriers
 #           share the exact same HGVS string, matched correctly)
-# Group 4: Biallelic RNU4-2 (from gel_controls_psi_cand_pool.rds)
+# Group 4: Biallelic RNU4-2 (from gel_controls_psi_strict_pool.rds)
 # Group 5: Unmatched controls -- ~5984 QC-pass whole-blood controls scored
 #           with the insT-specific fit (score_gel_controls_insT.R); shown as
 #           a violin (no jitter -- too many points) rather than boxplot.
-# insT carriers (n.64_65insT) are the model training set -- excluded here.
+# Training samples are not shown: matched controls and n.64_65insT are the
+# held-out samples only (6 and 5); every other group never trained the model.
 # cat_other_het kept as "Stem III / other" for deprecated panel code that runs
 # below but is not assembled into the output figure.
 # ============================================================================
@@ -576,12 +598,20 @@ per_case$new_group <- with(per_case, {
   grp[region_bucket == "Stem III" | is.na(region_bucket)] <- cat_other_het
   grp
 })
-ctrl_prob_insT  <- c(insT_prob_gel[gel_ctrl_ids],   insT_prob_nava[nava_ctrl_ids])
-ctrl_score_insT <- c(insT_score_gel[gel_ctrl_ids], insT_score_nava[nava_ctrl_ids])
+# Held-out samples only for the groups the insT model was trained on:
+# matched controls = the 6 held-out controls, n.64_65insT = the 5 held-out
+# cases. The other groups never trained the model.
+ho_ctrl_e      <- insT_loo$ho_eval[insT_loo$ho_eval$group == "control", c("sample_id", "cohort")]
+ctrl_prob_insT <- unname(ifelse(ho_ctrl_e$cohort == "GEL", insT_prob_gel[ho_ctrl_e$sample_id],
+                                insT_prob_nava[ho_ctrl_e$sample_id]))
+stopifnot("Expected 6 held-out matched controls" = length(ctrl_prob_insT) == 6L && !anyNA(ctrl_prob_insT))
 cat("\nPanel E group counts:\n")
 print(table(group = per_case$new_group, useNA = "always"))
 
-grp_sel <- !is.na(per_case$new_group)
+# Training cases (insT training set) are not shown
+grp_sel <- !is.na(per_case$new_group) & !per_case$sample_id %in% insT_loo$sample_ids_train
+stopifnot("Expected 5 held-out n.64_65insT cases" =
+            sum(per_case$new_group[grp_sel] %in% cat_tloop_inst) == 5L)
 # Map from the "Stem III / other" new_group label to the two display categories
 new_a_cat_raw <- per_case$new_group[grp_sel]
 
@@ -667,7 +697,8 @@ new_a_pal <- c(
 )
 
 x_labels_e <- setNames(new_a_lev, new_a_lev)
-x_labels_e[cat_new_ctrl]  <- "Matched\ncontrols"
+x_labels_e[cat_new_ctrl]  <- "Held-out\ncontrols"
+x_labels_e[cat_tloop_inst] <- "n.64_65insT\n(held out)"
 x_labels_e[cat_biallelic] <- "Biallelic\nRNU4-2"
 if (n_unmatched > 0L)
   x_labels_e[cat_unmatched] <- sprintf("WB controls\n(n=%s)",
@@ -684,19 +715,30 @@ cat(sprintf("\nPanel E sample counts: %s\n",
 # group needs more than one comparison) -- like a compact results table
 # overlaid on the plot, with a row label on the left (outside the
 # categorical x range) identifying each comparison. Each cell is two lines
-# (p, then AUC) -- a single combined line (format_p_auc(), used for Panel
-# B) was too wide and overlapped neighbouring groups' text here. All text
+# (p, then AUC) -- a single combined line was too wide and overlapped
+# neighbouring groups' text here. All text
 # plain grey/black (no colour-coding); matched-controls row sits above the
 # n.64_65insT row, both well clear of the y=1.00 gridline/tick label.
-#   Row 1: every group vs matched controls (existing comparison).
-#   Row 2: other T-loop / Stem III / n.72_73del vs n.64_65insT -- does the
+#   Row 1: every group vs the held-out matched controls.
+#   Row 2: other T-loop / Stem III / n.72_73del vs held-out n.64_65insT -- does the
 #     founder-variant-trained signature generalise to these other RNU4-2
 #     variant classes (as opposed to "is it elevated over background",
 #     which row 1 answers).
-# n.72_73del is n=2 (see diagnostic print above) -- p/AUC are well-defined
-# but reflect only 2 carriers, not a powered test. BH-adjusted separately
-# within each row (they're answering different questions, not one family).
-panelE_groups <- setdiff(new_a_lev, cat_new_ctrl)
+# BH-adjusted separately within each row (they're answering different
+# questions, not one family).
+# A comparison is tested only if complete separation could give p < 0.05
+# (same Wilcoxon normal approximation as the test itself); otherwise the
+# test could never reject. Untested groups are still plotted.
+min_attainable_p <- function(n1, n2)
+  wilcox.test(n2 + seq_len(n1), seq_len(n2), exact = FALSE)$p.value
+n_by_cat_e  <- table(factor(new_a_df$category, levels = new_a_lev))
+n_insT_ho_e <- n_by_cat_e[[cat_tloop_inst]]
+testable_vs <- function(groups, n_ref)
+  groups[vapply(groups, function(g)
+    n_by_cat_e[[g]] > 0L && min_attainable_p(n_by_cat_e[[g]], n_ref) < 0.05, logical(1L))]
+panelE_groups <- testable_vs(setdiff(new_a_lev, cat_new_ctrl), length(ctrl_prob_insT))
+cat(sprintf("Panel E row 1: not tested (p < 0.05 unattainable): %s\n",
+            paste(setdiff(new_a_lev, c(cat_new_ctrl, panelE_groups)), collapse = ", ")))
 panelE_p   <- vapply(panelE_groups, function(g)
   wilcox.test(new_a_df$value[new_a_df$category == g], ctrl_prob_insT, exact = FALSE)$p.value,
   numeric(1L))
@@ -711,7 +753,10 @@ for (g in panelE_groups)
               sum(new_a_df$category == g)))
 
 insT_case_vals_e <- new_a_df$value[new_a_df$category == cat_tloop_inst]
-panelE_vs_insT_groups <- c(cat_tloop_ni, cat_stem3_only, cat_del72)
+panelE_vs_insT_cand  <- c(cat_tloop_ni, cat_stem3_only, cat_del72)
+panelE_vs_insT_groups <- testable_vs(panelE_vs_insT_cand, n_insT_ho_e)
+cat(sprintf("Panel E row 2: not tested (p < 0.05 unattainable): %s\n",
+            paste(setdiff(panelE_vs_insT_cand, panelE_vs_insT_groups), collapse = ", ")))
 panelE_vs_insT_p   <- vapply(panelE_vs_insT_groups, function(g)
   wilcox.test(new_a_df$value[new_a_df$category == g], insT_case_vals_e, exact = FALSE)$p.value,
   numeric(1L))
@@ -741,30 +786,32 @@ if (n_unmatched > 0L) {
 min_insT_p <- min(new_a_df$value[new_a_df$category == cat_tloop_inst], na.rm = TRUE)
 cat(sprintf("  Lowest-scoring n.64_65insT individual: P(case)=%.3f\n", min_insT_p))
 
-# Two fixed-height comparison "rows", matched-controls on top (higher y),
-# vs-n.64_65insT below it, well clear of the y=1.00 gridline/tick label.
-# p-value only (AUC dropped from the plot -- still computed/logged to
-# console above). All text plain black/grey (no colour-coding). Row labels
-# sit left of the first category; needs clip="off" (added to the plot
-# below) since that's outside the categorical x range.
-Y_CTRL <- 1.20
-Y_INST <- 1.08
+# Comparison lines drawn as a staircase (stair_layers()): each line runs from
+# the reference group to the compared group, the nearest group's line
+# highest, with the p-value just above the line's right end. Row 1 (vs
+# held-out matched controls) sits above row 2 (vs held-out n.64_65insT).
+# Y positions are data units; nudge Y_ROW1_LOW / Y_ROW2_LOW / STAIR_STEP if
+# labels touch at the final panel size.
+STAIR_STEP <- 0.04
+Y_ROW2_LOW <- 1.06                 # lowest row-2 line (just above the data)
+Y_ROW1_LOW <- Y_ROW2_LOW + (length(panelE_vs_insT_groups) - 1L) * STAIR_STEP + 0.16  # clears row-2 labels
+PANELE_Y_TOP <- Y_ROW1_LOW + (length(panelE_groups) - 1L) * STAIR_STEP + 0.14
 
 format_p_sci_vec <- function(p) vapply(p, format_p_sci, character(1L))
 
-panelE_row1_ann <- data.frame(
-  category = factor(panelE_groups, levels = new_a_lev), y = Y_CTRL,
-  label = format_p_sci_vec(panelE_p_adj[panelE_groups]),
-  stringsAsFactors = FALSE)
-panelE_row2_ann <- data.frame(
-  category = factor(panelE_vs_insT_groups, levels = new_a_lev), y = Y_INST,
-  label = format_p_sci_vec(panelE_vs_insT_p_adj[panelE_vs_insT_groups]),
-  stringsAsFactors = FALSE)
-
-panelE_row_labels <- data.frame(
-  x = 0.25, y = c(Y_CTRL, Y_INST),
-  label = c("vs matched\ncontrols", "vs n.64_65insT"),
-  stringsAsFactors = FALSE)
+stair_layers <- function(ref, groups, labels, lev, y_low, step, pad = 0.015) {
+  x_ref <- match(ref, lev); x_g <- match(groups, lev)
+  stopifnot(!is.na(x_ref), !anyNA(x_g), all(x_g > x_ref))
+  o <- order(x_g)
+  d <- data.frame(x = x_ref, xend = x_g[o],
+                  y = y_low + (rev(seq_along(o)) - 1L) * step,
+                  label = unname(labels[o]), stringsAsFactors = FALSE)
+  list(geom_segment(data = d, aes(x = x, xend = xend, y = y, yend = y),
+                    colour = "grey40", linewidth = 0.3, inherit.aes = FALSE),
+       geom_text(data = d, aes(x = xend, y = y + pad, label = label),
+                 parse = TRUE, size = TXT_GEOM, colour = "grey20",
+                 hjust = 0.5, vjust = 0, inherit.aes = FALSE))
+}
 
 fig2_panelE <- ggplot(new_a_df, aes(x = category, y = value, colour = category)) +
   geom_violin(data = function(d) d[d$category == cat_unmatched, ],
@@ -789,25 +836,22 @@ fig2_panelE <- ggplot(new_a_df, aes(x = category, y = value, colour = category))
                width = 0.35, fatten = 0, linewidth = 0.3) +
   geom_jitter(data = function(d) d[d$category != cat_unmatched, ],
               width = 0.10, size = 1.1, alpha = 0.75) +
-  geom_text(data = panelE_row1_ann, aes(x = category, y = y, label = label),
-           parse = TRUE, size = 2.0, colour = "grey20", hjust = 0.5,
-           inherit.aes = FALSE) +
-  geom_text(data = panelE_row2_ann, aes(x = category, y = y, label = label),
-           parse = TRUE, size = 2.0, colour = "grey20", hjust = 0.5,
-           inherit.aes = FALSE) +
-  geom_text(data = panelE_row_labels, aes(x = x, y = y, label = label),
-           size = 2.0, colour = "grey30", hjust = 1, lineheight = 0.85,
-           inherit.aes = FALSE) +
+  stair_layers(cat_new_ctrl, panelE_groups,
+               format_p_sci_vec(panelE_p_adj[panelE_groups]),
+               new_a_lev, Y_ROW1_LOW, STAIR_STEP) +
+  stair_layers(cat_tloop_inst, panelE_vs_insT_groups,
+               format_p_sci_vec(panelE_vs_insT_p_adj[panelE_vs_insT_groups]),
+               new_a_lev, Y_ROW2_LOW, STAIR_STEP) +
   scale_x_discrete(limits = new_a_lev, labels = x_labels_e) +
   scale_colour_manual(values = new_a_pal, name = NULL, guide = "none") +
   scale_fill_manual(values = new_a_pal, name = NULL, guide = "none") +
-  scale_y_continuous(limits = c(0, 1.28), breaks = seq(0, 1, 0.25)) +
+  scale_y_continuous(limits = c(0, PANELE_Y_TOP), breaks = seq(0, 1, 0.25)) +
   coord_cartesian(clip = "off") +
   labs(x = NULL,
        y = "insT LASSO predicted P(case)") +
   pub_theme +
   theme(axis.text.x = element_text(angle = 0, hjust = 0.5),
-        plot.margin = margin(4, 4, 4, 24))
+        plot.margin = margin(4, 4, 4, 4))
 
 # ============================================================================
 # NEW PANEL C: insT event annotation table
@@ -827,7 +871,7 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
   if (!file.exists(annot_path)) {
     cat("make_event_schematic: annotation file not found:", annot_path, "\n")
     return(ggplot() +
-             annotate("text", x = 0.5, y = 0.5, size = 3, colour = "grey40",
+             annotate("text", x = 0.5, y = 0.5, size = TXT_GEOM, colour = "grey40",
                       label = "Event annotations\nnot available") +
              theme_void())
   }
@@ -837,7 +881,7 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
   if (nrow(tbl) == 0L) {
     cat("make_event_schematic: no matching event_ids found in annotation file\n")
     return(ggplot() +
-             annotate("text", x = 0.5, y = 0.5, size = 3, colour = "grey40",
+             annotate("text", x = 0.5, y = 0.5, size = TXT_GEOM, colour = "grey40",
                       label = "No events matched") +
              theme_void())
   }
@@ -881,19 +925,19 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
   EXON_W     <- 0.30
   ALTW_MIN   <- 0.06
   ALTW_MAX   <- 0.18
-  INTRON_W   <- 0.20
+  INTRON_W   <- 0.06   # short intron stub -- just enough to show the junction
   TRACK_H    <- 0.07   # base half-height; UTR-only events use TRACK_H / 2
   TRACK_SEP  <- 0.16
   EVENT_H    <- 0.50
-  BRACK_DROP <- 0.12
+  BRACK_DROP <- 0.10   # bracket just below the coloured track
   BRACK_TICK <- 0.04
-  NAME_GAP   <- 0.05
+  NAME_GAP   <- 0.02   # gene name bottom-aligned just above the grey track
   # Column spacing. The transcript-tier column and the two NMD circles
   # (away/towards) both sit to the LEFT of the diagrams (x < 0): tier text
   # (right-aligned, needs full-word room -- "Unannotated" is the longest
   # label) first, then the NMD circle column, then the diagram itself at
   # x=0. PSI columns stay on the right, using the tighter COL_SEP spacing.
-  COL_SEP     <- 0.056   # column spacing for the right-side PSI columns
+  COL_SEP     <- 0.08    # column spacing for the right-side PSI columns (wide enough that ctrl/case % don't touch)
   DIAGRAM_GAP <- 0.05    # gap between the NMD circle column and the diagram
   TIER_GAP    <- 0.05    # gap between the tier-label column and the NMD circles
   TIER_W      <- 0.24    # width reserved for the tier label column
@@ -908,7 +952,7 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
   TIER_X      <- NMD_X - TIER_GAP              # right-aligned anchor, x < 0
   X_LIM_L     <- TIER_X - TIER_W
   MAX_X       <- EXON_W + ALTW_MAX + INTRON_W
-  PSI_CTRL_X  <- MAX_X + 0.04
+  PSI_CTRL_X  <- MAX_X + 0.05
   PSI_CASE_X  <- PSI_CTRL_X + COL_SEP
   X_LIM_R     <- PSI_CASE_X + 0.05
 
@@ -974,9 +1018,9 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
                                stringsAsFactors = FALSE)
 
     brack_tx[[i]] <- data.frame(
-      x = (bx1 + bx2) / 2, y = by - 0.04,
-      label = sprintf("%s\n%d nt", if (tbl$is_frameshift[i]) "*" else " ",
-                      tbl$alt_len_nt[i]),
+      x = (bx1 + bx2) / 2, y = by - 0.02,   # top-aligned just under the bracket
+      label = sprintf("%d nt%s", tbl$alt_len_nt[i],
+                      if (tbl$is_frameshift[i]) " *" else ""),
       stringsAsFactors = FALSE)
 
     # Gene name (italic) + CDS class suffix (non-italic) above the long track
@@ -1068,33 +1112,34 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
                  colour = "grey40", linewidth = 0.35, inherit.aes = FALSE) +
     geom_text(data = gene_df,
               aes(x = x, y = y, label = label),
-              colour = "black", size = 2.4, hjust = 0, fontface = "italic",
+              colour = "black", size = TXT_GEOM, hjust = 0, vjust = 0, fontface = "italic",
               inherit.aes = FALSE) +
     geom_text(data = cds_df[nchar(cds_df$label) > 0, , drop = FALSE],
               aes(x = x, y = y, label = label),
-              colour = "grey30", size = 2.4, hjust = 0, fontface = "plain",
+              colour = "grey30", size = TXT_GEOM, hjust = 0, vjust = 0, fontface = "plain",
               inherit.aes = FALSE) +
     geom_text(data = brack_df,
               aes(x = x, y = y, label = label),
-              colour = "grey30", size = 2.0, hjust = 0.5, lineheight = 0.85,
+              colour = "grey30", size = TXT_GEOM, hjust = 0.5, vjust = 1,
               inherit.aes = FALSE) +
     geom_text(data = dpsi_df,
               aes(x = x, y = y, label = label),
-              colour = "grey20", size = 2.0, hjust = 0.5, inherit.aes = FALSE) +
+              colour = "grey20", size = TXT_GEOM, hjust = 0.5, inherit.aes = FALSE) +
     geom_text(data = tier_df,
               aes(x = x, y = y, label = label),
-              colour = "grey20", size = 2.0, hjust = 1, inherit.aes = FALSE) +
+              colour = "grey20", size = TXT_GEOM, hjust = 1, inherit.aes = FALSE) +
     geom_point(data = circ_df,
                aes(x = x, y = y, fill = fill),
                shape = 21, size = CIRC_SZ, colour = "grey40", stroke = 0.5,
                inherit.aes = FALSE) +
     geom_text(data = hdr_df,
               aes(x = x, y = y, label = label),
-              colour = "grey20", size = 2.4, hjust = 0, angle = 90, fontface = "bold",
+              colour = "grey20", size = TXT_GEOM, hjust = 0, angle = 90, fontface = "bold",
               inherit.aes = FALSE) +
     scale_x_continuous(limits = c(X_LIM_L, X_LIM_R), expand = c(0, 0)) +
     scale_y_continuous(limits = c(y_range_bot, y_range_top), expand = c(0, 0)) +
-    theme_void(base_size = 9) +
+    coord_cartesian(clip = "off") +   # rotated column headers may run past the panel edge
+    theme_void(base_size = TXT_PT) +
     theme(plot.margin = margin(0, 0, 0, 0))
 }
 
@@ -1334,7 +1379,7 @@ tryCatch({
         geom_segment(data = ann_df, aes(x = 1, xend = 2, y = y, yend = y),
                     colour = "grey30", linewidth = 0.35, inherit.aes = FALSE) +
         geom_text(data = ann_df, aes(x = 1.5, y = y * 1.02, label = label),
-                 parse = TRUE, size = 2.4, colour = "grey20", hjust = 0.5,
+                 parse = TRUE, size = TXT_GEOM, colour = "grey20", hjust = 0.5,
                  inherit.aes = FALSE) +
         facet_grid(rows = vars(gene), scales = "free_y") +
         scale_colour_manual(values = tpm_pal_c, guide = "none") +
@@ -1345,7 +1390,7 @@ tryCatch({
                                     "WB n.64_65insT" = "WB\nn.64_65insT")) +
         labs(x = NULL, y = "TPM") +
         pub_theme +
-        theme(strip.text.y = element_text(size = 9, face = "italic"),
+        theme(strip.text.y = element_text(size = TXT_PT, face = "italic"),
               axis.text.x = element_text(angle = 0, hjust = 0.5))
     }
   } else {
@@ -1362,9 +1407,10 @@ mm_to_in <- function(mm) mm / 25.4
 #   Row 1: A (insT coef bar, 20%) | B (insT P(case) WB/Lymph, 80%)
 #   Row 2: C (A5SS event schematics, 66%) | D (STX16 TPM, 33%)
 #   Row 3: E (P(case) by RNU4-2 variant group + unmatched controls)  full width
+TOP_ROW_WIDTHS <- c(1.3, 3)   # panel A : panel B, shared with figure3.R
 row1_f2 <- (fig2_panelA + labs(tag = "A")) |
            (fig2_panelB + labs(tag = "B"))
-row1_f2 <- row1_f2 + plot_layout(widths = c(1, 4))
+row1_f2 <- row1_f2 + plot_layout(widths = TOP_ROW_WIDTHS)
 # Panel C is theme_void() with no y-axis; wrap_elements() stops patchwork
 # from reserving left-margin space to align it with axis-bearing neighbours
 # (was causing left whitespace + vertical squish).
@@ -1373,8 +1419,11 @@ row2_f2 <- (wrap_elements(full = fig2_panelC) + labs(tag = "C")) |
 row2_f2 <- row2_f2 + plot_layout(widths = c(2, 1))
 row3_f2 <- fig2_panelE + labs(tag = "E")
 
+# Row heights in mm (sum = page height). Top row A|B matches figure3.R's
+# exactly (TOP_ROW_MM, TOP_ROW_WIDTHS) so the two figures line up.
+TOP_ROW_MM <- 35
 fig2_combined <- row1_f2 / row2_f2 / row3_f2 +
-  plot_layout(heights = c(0.65, 0.85, 0.8))
+  plot_layout(heights = c(TOP_ROW_MM, 113, 52))
 
 pdf(OUT_FIG_2, width = mm_to_in(170), height = mm_to_in(200))
 print(fig2_combined & theme(plot.tag = element_text(size = 14, face = "bold"),

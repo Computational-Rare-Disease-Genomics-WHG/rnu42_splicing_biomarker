@@ -9,37 +9,33 @@
 # off various script outputs by hand.
 #
 #   all events quantified (either cohort) -> tested in both cohorts ->
-#   significant in both cohorts (FDR<0.05) -> A5SS only -> direction-
-#   concordant -> [insT / Stem III fork] -> depth-filtered (that
-#   subgroup's own cases+controls) -> best event per gene (that
-#   subgroup's own G_AUC) -> LASSO-selected (K=6)
+#   [insT / Stem III fork] -> A5SS significant in both cohorts (FDR<0.05,
+#   that subgroup's own training-only rMATS run) -> direction-concordant ->
+#   depth-filtered -> best event per gene (G_AUC) -> LASSO-selected (K).
+#   Every branch step uses that subgroup's training samples only.
 #
 # Every count is read directly from already-computed, already-verified
 # outputs -- nothing here is re-derived from raw PSI matrices, to avoid any
-# risk of drifting from the canonical figure1.R / loo_evaluate_*_lasso.R
-# numbers:
-#   - trunk counts (all/both/sig-both/A5SS/concordant): outputs/figure1_summary.rds
-#     (n_unique_combined, n_shared, n_sig_shared; summary_df's A5SS row for
-#     sig_both/concordant)
-#   - insT/stemIII branch counts (depth-filtered/best-per-gene/LASSO-
-#     selected): outputs/loo_results_insT_lasso.rds /
-#     loo_results_stemIII_lasso.rds ($candidate_sites_pre = post-depth
-#     pre-MAX_PER_GENE, $a5ss_cand = post-MAX_PER_GENE, $selected_sites =
-#     final K=6)
+# risk of drifting from the figure1.R / strict_featsel_*_lasso.R numbers:
+#   - trunk counts (all/both): outputs/figure1_summary.rds (n_gel_only,
+#     n_nava_only, n_shared)
+#   - insT/stemIII branch counts: outputs/strict_featsel/
+#     loo_results_insT_lasso_strict.rds / loo_results_stemIII_lasso_strict.rds
+#     ($summary sig-in-both + concordant rows; $candidate_sites_pre =
+#     post-depth pre-MAX_PER_GENE, $a5ss_cand = post-MAX_PER_GENE,
+#     selected_idx/K_selected = final K)
 #
-# insT and stemIII each do their OWN independent depth-filter and
-# MAX_PER_GENE=1 selection (subgroup-specific G_AUC ranking, per
-# project_rnu42_region_bounds / CLAUDE.md) -- their branch counts are NOT
-# a partition of n_concordant, each subgroup narrows the same upstream
-# 95-event pool separately.
+# insT and stemIII each do their OWN significance test, concordance, depth
+# filter and MAX_PER_GENE=1 selection -- their branch counts are not a
+# partition of anything upstream.
 #
 # Inputs:
 #   outputs/figure1_summary.rds
-#   outputs/loo_results_insT_lasso.rds
-#   outputs/loo_results_stemIII_lasso.rds
+#   outputs/strict_featsel/loo_results_insT_lasso_strict.rds
+#   outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds
 #
 # Output:
-#   outputs/figure_s4_summary.rds   (counts only; airlock-safe -- no gene
+#   outputs/strict_featsel/figure_s4_summary.rds   (counts only; airlock-safe -- no gene
 #                                    names, event_ids, or coefficients)
 #
 # DATA PROTECTION: only aggregate counts are computed/printed -- no
@@ -69,9 +65,9 @@ invisible(local({
 
 # ---- 1. Config --------------------------------------------------------------
 FIG1_SUMMARY_PATH <- Sys.getenv("FIG1_SUMMARY",     "outputs/figure1_summary.rds")
-INST_LOO_PATH     <- Sys.getenv("INST_LOO_RDS",     "outputs/loo_results_insT_lasso.rds")
-STEMIII_LOO_PATH  <- Sys.getenv("STEMIII_LOO_RDS",  "outputs/loo_results_stemIII_lasso.rds")
-OUT_SUMMARY       <- "outputs/figure_s4_summary.rds"
+INST_LOO_PATH     <- Sys.getenv("INST_LOO_RDS",     "outputs/strict_featsel/loo_results_insT_lasso_strict.rds")
+STEMIII_LOO_PATH  <- Sys.getenv("STEMIII_LOO_RDS",  "outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds")
+OUT_SUMMARY       <- "outputs/strict_featsel/figure_s4_summary.rds"
 dir.create("outputs", showWarnings = FALSE)
 
 stopifnot(
@@ -89,8 +85,6 @@ stopifnot(
   all(c("n_gel_only", "n_nava_only", "n_shared", "n_sig_shared", "summary") %in% names(fig1))
 )
 
-a5ss_row <- fig1$summary[fig1$summary$EventType == "A5SS", , drop = FALSE]
-stopifnot("No A5SS row in figure1_summary.rds$summary" = nrow(a5ss_row) == 1L)
 
 # NOTE: fig1$n_unique_combined is NOT the union -- it's n_gel_only +
 # n_nava_only, i.e. events quantified in exactly one cohort (built for the
@@ -99,23 +93,12 @@ stopifnot("No A5SS row in figure1_summary.rds$summary" = nrow(a5ss_row) == 1L)
 # + n_shared -- computed directly here instead.
 n_all        <- fig1$n_gel_only + fig1$n_nava_only + fig1$n_shared
 n_both       <- fig1$n_shared
-n_sigboth    <- fig1$n_sig_shared
-n_a5ss       <- a5ss_row$sig_both
-n_concordant <- a5ss_row$concordant
 
-stopifnot(
-  "Trunk counts must be monotonically non-increasing" =
-    n_all >= n_both, n_both >= n_sigboth,
-    n_sigboth >= n_a5ss, n_a5ss >= n_concordant
-)
+stopifnot("Trunk counts must be monotonically non-increasing" = n_all >= n_both)
 
 cat("=== Trunk (all event types, both cohorts) ===\n")
 cat(sprintf("All events quantified (either cohort): %s\n", format(n_all, big.mark = ",")))
 cat(sprintf("Tested in both cohorts:                %s\n", format(n_both, big.mark = ",")))
-cat(sprintf("Significant in both (FDR<0.05):         %s\n", format(n_sigboth, big.mark = ",")))
-cat(sprintf("A5SS only:                              %s\n", format(n_a5ss, big.mark = ",")))
-cat(sprintf("Direction-concordant:                   %s (%d discordant dropped)\n",
-            format(n_concordant, big.mark = ","), n_a5ss - n_concordant))
 
 # =============================================================================
 # 3. Branch counts -- read directly from the frozen LOO RDS objects, one
@@ -139,7 +122,15 @@ read_branch_counts <- function(path) {
     "candidate_sites_pre missing GeneSymbol column" = "GeneSymbol" %in% names(cand_pre),
     "candidate_sites_pre missing g_auc column"      = "g_auc"      %in% names(cand_pre)
   )
+  sm <- x$summary
+  stopifnot("RDS missing $summary" = is.data.frame(sm))
+  get_metric <- function(pattern) {
+    v <- sm$value[grepl(pattern, sm$metric)]
+    stopifnot(length(v) == 1L); v
+  }
   list(
+    n_sigboth     = get_metric("^sig_both_(train|stemIII)_fdr$"),
+    n_concordant  = get_metric("^concordant_pool$"),
     n_depth       = nrow(cand_pre),
     n_genes_pool  = length(unique(cand_pre$GeneSymbol)),
     n_dropped_auc = sum(is.na(cand_pre$g_auc)),
@@ -166,11 +157,11 @@ stemIII <- read_branch_counts(STEMIII_LOO_PATH)
 
 stopifnot(
   "insT branch counts must be monotonically non-increasing" =
-    n_concordant >= inst$n_depth, inst$n_depth >= inst$n_bestgene,
-    inst$n_bestgene >= inst$K,
+    inst$n_sigboth >= inst$n_concordant, inst$n_concordant >= inst$n_depth,
+    inst$n_depth >= inst$n_bestgene, inst$n_bestgene >= inst$K,
   "stemIII branch counts must be monotonically non-increasing" =
-    n_concordant >= stemIII$n_depth, stemIII$n_depth >= stemIII$n_bestgene,
-    stemIII$n_bestgene >= stemIII$K,
+    stemIII$n_sigboth >= stemIII$n_concordant, stemIII$n_concordant >= stemIII$n_depth,
+    stemIII$n_depth >= stemIII$n_bestgene, stemIII$n_bestgene >= stemIII$K,
   "n_genes_pool must be <= n_depth and >= n_bestgene" =
     inst$n_genes_pool    <= inst$n_depth,    inst$n_genes_pool    >= inst$n_bestgene,
     stemIII$n_genes_pool <= stemIII$n_depth, stemIII$n_genes_pool >= stemIII$n_bestgene,
@@ -180,6 +171,9 @@ stopifnot(
 )
 
 cat("\n=== insT branch ===\n")
+cat(sprintf("A5SS significant in both (FDR<0.05):   %d\n", inst$n_sigboth))
+cat(sprintf("Direction-concordant:                  %d (%d discordant dropped)\n",
+            inst$n_concordant, inst$n_sigboth - inst$n_concordant))
 cat(sprintf("Depth-filtered (>=10):                 %d\n", inst$n_depth))
 cat(sprintf("  Unique genes in pool (pre-AUC-filter): %d\n", inst$n_genes_pool))
 cat(sprintf("  Dropped for non-positive AUC:          %d\n", inst$n_dropped_auc))
@@ -187,6 +181,9 @@ cat(sprintf("Best event per gene:                    %d\n", inst$n_bestgene))
 cat(sprintf("LASSO-selected (K):                     %d\n", inst$K))
 
 cat("\n=== Stem III branch ===\n")
+cat(sprintf("A5SS significant in both (FDR<0.05):   %d\n", stemIII$n_sigboth))
+cat(sprintf("Direction-concordant:                  %d (%d discordant dropped)\n",
+            stemIII$n_concordant, stemIII$n_sigboth - stemIII$n_concordant))
 cat(sprintf("Depth-filtered (>=10):                 %d\n", stemIII$n_depth))
 cat(sprintf("  Unique genes in pool (pre-AUC-filter): %d\n", stemIII$n_genes_pool))
 cat(sprintf("  Dropped for non-positive AUC:          %d\n", stemIII$n_dropped_auc))
@@ -238,11 +235,9 @@ print_overlap("LASSO-selected      ", overlap_selected)
 # =============================================================================
 # 5. Sample sizes -- cases+controls each branch's pipeline was run on, for
 #    annotating the "insT/Stem III Signature Development" header boxes.
-#    depth_scope = cases used for the depth filter (train+holdout for insT;
-#    same as fit_scope for stemIII, which has no holdout split -- see
-#    loo_evaluate_stemIII_lasso.R). fit_scope = cases used for the
-#    best-event-per-gene G_AUC ranking AND the LASSO training matrix (same
-#    scope for both -- train-only, holdout excluded).
+#    Every selection step (rMATS significance, concordance, depth filter,
+#    G_AUC, LASSO) uses training samples only, so depth_scope == fit_scope
+#    for both branches; holdout carriers + controls are excluded.
 # =============================================================================
 read_sample_sizes <- function(path) {
   x <- readRDS(path)
@@ -260,18 +255,12 @@ inst_ss    <- read_sample_sizes(INST_LOO_PATH)
 stemIII_ss <- read_sample_sizes(STEMIII_LOO_PATH)
 
 cat("\n=== insT branch sample sizes ===\n")
-cat(sprintf("Depth-filter scope (train+holdout cases + controls): GEL %d+%d, Nava %d+%d = %d total\n",
-            inst_ss$depth_scope$gel_cases, inst_ss$depth_scope$gel_ctrl,
-            inst_ss$depth_scope$nava_cases, inst_ss$depth_scope$nava_ctrl, inst_ss$depth_scope$total))
-cat(sprintf("Fit scope (train-only cases + controls, used for best-event-per-gene AND LASSO): GEL %d+%d, Nava %d+%d = %d total\n",
+cat(sprintf("Training samples (all selection steps): GEL %d+%d, Nava %d+%d = %d total\n",
             inst_ss$fit_scope$gel_cases, inst_ss$fit_scope$gel_ctrl,
             inst_ss$fit_scope$nava_cases, inst_ss$fit_scope$nava_ctrl, inst_ss$fit_scope$total))
 
 cat("\n=== Stem III branch sample sizes ===\n")
-cat(sprintf("Depth-filter scope (no holdout -- same as fit scope): GEL %d+%d, Nava %d+%d = %d total\n",
-            stemIII_ss$depth_scope$gel_cases, stemIII_ss$depth_scope$gel_ctrl,
-            stemIII_ss$depth_scope$nava_cases, stemIII_ss$depth_scope$nava_ctrl, stemIII_ss$depth_scope$total))
-cat(sprintf("Fit scope (best-event-per-gene AND LASSO): GEL %d+%d, Nava %d+%d = %d total\n",
+cat(sprintf("Training samples (all selection steps): GEL %d+%d, Nava %d+%d = %d total\n",
             stemIII_ss$fit_scope$gel_cases, stemIII_ss$fit_scope$gel_ctrl,
             stemIII_ss$fit_scope$nava_cases, stemIII_ss$fit_scope$nava_ctrl, stemIII_ss$fit_scope$total))
 
@@ -279,8 +268,7 @@ cat(sprintf("Fit scope (best-event-per-gene AND LASSO): GEL %d+%d, Nava %d+%d = 
 # 6. Save summary (counts only -- airlock-safe)
 # =============================================================================
 saveRDS(list(
-  trunk   = list(n_all = n_all, n_both = n_both, n_sigboth = n_sigboth,
-                 n_a5ss = n_a5ss, n_concordant = n_concordant),
+  trunk   = list(n_all = n_all, n_both = n_both),
   insT    = inst,
   stemIII = stemIII,
   overlap = list(depth = overlap_depth, bestgene = overlap_bestgene,

@@ -11,34 +11,49 @@
 #             DIVs, stacked by shared+concordant (>=2 DIVs, same direction)
 #             vs shared+discordant (>=2 DIVs, direction disagrees) vs
 #             singleton (1 DIV only). Ordered by total count, descending.
+#   Panel C - Stem III signature specificity (equivalent of Figure 4C): the 6
+#             Stem III signature events, x = mean Delta logit-PSI of whole
+#             blood and lymphocytes (Stem III - controls; Stem III candidate
+#             table), y = iPSC ReNU - KOLF Delta logit-PSI per DIV. Filled =
+#             iPSC rMATS FDR < 0.05. y = x line, R^2 per DIV.
+#   Panel D - Stem III LASSO P(case) by cell line and DIV (equivalent of
+#             Figure 4D). The iPSC ReNU lines carry n.64_65insT, so the Stem
+#             III signature should not call them.
 #   Panel B (50%) - Fisher's exact test per event type (that type vs
 #             other types pooled) for the shared+concordant fraction from
 #             panel A: OR + 95% CI, log scale. Ordered by OR, ascending.
 #             (Moved here from figure4.R's former panel A.)
-# Also writes a small missingness table (not a figure panel) for the 17/95
-# candidate-pool events with >=1 unquantified DIV, categorised by likely
+# Also writes a small missingness table (not a figure panel) for the
+# concordant insT candidate-pool events with >=1 unquantified DIV, categorised by likely
 # cause (TPM-limited / depth-limited / unresolved / never quantified) ->
-# outputs/candidate_table/table1_missingness_summary.csv.
+# outputs/strict_featsel/table1_missingness_summary.csv.
 #
 # Inputs (local; no GEL data touched):
 #   data/splicing/{div1,5,9,14}/{SE,A5SS,A3SS,MXE,RI}.MATS.JC.txt
 #       per-DIV iPSC rMATS (ReNU vs KOLF), all 5 event types.
-#   outputs/candidate_table/table1_ipsc_annotated.csv
-#       Table 1 (95-event concordant candidate pool) joined against per-DIV
+#   outputs/strict_featsel/table1_ipsc_annotated.csv
+#       insT candidate table (concordant subset) joined against per-DIV
 #       iPSC rMATS (export_table_s4_ipsc.R).
 #   data/reference/gencode.v49.primary_assembly.annotation.gtf.gz
 #       for the novel/annotated splice-site classification in panel B.
+#   outputs/strict_featsel/ipsc_stemIII_signature_scores.rds
+#       (scripts/score_ipsc_against_stemIII_signature.R) -- panels C/D
+#   data/splicing_signature/strict_featsel_export/documents_20261202/
+#     a5ss_candidate_table_stemIII.csv  (blood/lymphocyte Stem III effects) -- panel C
 #
 # Outputs:
-#   outputs/figures/figure_s8.pdf
-#   outputs/figures/figure_s8.png
-#   outputs/candidate_table/table1_missingness_summary.csv
+#   outputs/strict_featsel/figures/figure_s8.pdf
+#   outputs/strict_featsel/figures/figure_s8.png
+#   outputs/strict_featsel/table1_missingness_summary.csv
 #
-# Run from project root: Rscript scripts/figure_s8.R
+# Run from project root:
+#   Rscript scripts/score_ipsc_against_stemIII_signature.R   # first run only
+#   Rscript scripts/figure_s8.R
 # =============================================================================
 
 suppressPackageStartupMessages({
   library(ggplot2)
+  library(ggrepel)
   library(patchwork)
   library(readr)
   library(dplyr)
@@ -46,14 +61,14 @@ suppressPackageStartupMessages({
 })
 
 # ---- Configuration ----------------------------------------------------------
-OUT_DIR_FIG <- "outputs/figures"
+OUT_DIR_FIG <- "outputs/strict_featsel/figures"
 OUT_PDF     <- file.path(OUT_DIR_FIG, "figure_s8.pdf")
 OUT_PNG     <- file.path(OUT_DIR_FIG, "figure_s8.png")
 
-CANDIDATE_CSV <- "outputs/candidate_table/table1_ipsc_annotated.csv"
+CANDIDATE_CSV <- "outputs/strict_featsel/table1_ipsc_annotated.csv"
 GTF_PATH      <- "data/reference/gencode.v49.primary_assembly.annotation.gtf.gz"
 SS_CACHE_PATH <- "data/reference/gencode_v49_ss_set.rds"
-MISSING_CSV   <- "outputs/candidate_table/table1_missingness_summary.csv"
+MISSING_CSV   <- "outputs/strict_featsel/table1_missingness_summary.csv"
 
 DIVS_LC    <- c("div1", "div5", "div9", "div14")
 DIVS_LABEL <- c("DIV1", "DIV5", "DIV9", "DIV14")
@@ -260,7 +275,7 @@ fig_b_or <- ggplot(or_df, aes(x = EventType, y = OR)) +
   labs(x = NULL, y = "OR (this type vs other,\nshared in >=2 DIVs)") +
   pub_theme
 
-# ---- Shared setup for missingness table: 95-event candidate pool ------------
+# ---- Shared setup for missingness table: concordant insT candidate pool ----
 candidate_tbl <- read_csv(CANDIDATE_CSV, show_col_types = FALSE)
 candidate_tbl <- candidate_tbl[candidate_tbl$concordant, ]
 candidate_tbl$delta_wb_ly <- rowMeans(
@@ -333,16 +348,130 @@ cat(sprintf("\nMissingness summary (%d/%d events with >=1 unquantified DIV) writ
             nrow(missing_summary), n_pool_total, MISSING_CSV))
 print(missing_summary %>% count(category), n = Inf)
 
+# ---- Panels C/D: Stem III signature specificity in iPSCs ---------------------
+# Equivalents of Figure 4C/4D for the Stem III signature (conventions as
+# figure4.R and figure_s9.R). The iPSC ReNU lines carry n.64_65insT.
+STEM3_RDS  <- "outputs/strict_featsel/ipsc_stemIII_signature_scores.rds"
+STEM3_CAND <- "data/splicing_signature/strict_featsel_export/documents_20261202/a5ss_candidate_table_stemIII.csv"
+PAL_STEM3  <- "#F4A582"   # Stem III (figure3.R PAL_STEMIII)
+stopifnot("Stem III iPSC score RDS not found -- run score_ipsc_against_stemIII_signature.R" =
+            file.exists(STEM3_RDS),
+          "Stem III candidate table not found" = file.exists(STEM3_CAND))
+s3 <- readRDS(STEM3_RDS)
+stopifnot("Stem III score RDS missing fields" =
+            all(c("signature", "logit_psi", "per_sample") %in% names(s3)))
+sig3 <- s3$signature
+
+cand3 <- read_csv(STEM3_CAND, show_col_types = FALSE)
+cand3 <- cand3[cand3$is_stemIII_signature, ]
+cand3$delta_wb_ly <- rowMeans(cbind(cand3$wb_delta_logitPSI_StemIII,
+                                    cand3$lymph_delta_logitPSI_StemIII), na.rm = TRUE)
+m3 <- match(sig3$gene_symbol, cand3$gene_symbol)
+stopifnot("Stem III signature genes missing from candidate table" = !anyNA(m3),
+          "Blood delta missing for a Stem III signature event" = !anyNA(cand3$delta_wb_ly[m3]))
+sig3$delta_wb_ly <- cand3$delta_wb_ly[m3]
+
+ps3 <- s3$per_sample
+ipsc_fdr3 <- function(div_lc) {
+  d <- read_tsv(file.path("data/splicing", div_lc, "A5SS.MATS.JC.txt"),
+                show_col_types = FALSE, name_repair = "minimal",
+                col_types = cols(.default = col_character()))
+  key <- paste(d$chr, d$longExonStart_0base, d$longExonEnd, d$shortES, d$shortEE,
+               d$flankingES, d$flankingEE, sep = ":")
+  as.numeric(d$FDR[match(sig3$coord_key, key)])
+}
+sc3 <- do.call(rbind, lapply(seq_along(DIVS_LC), function(k) {
+  div  <- DIVS_LC[k]
+  renu <- ps3$group == "ReNU" & ps3$DIV == div
+  kolf <- ps3$group == "KOLF" & ps3$DIV == div
+  fdr  <- ipsc_fdr3(div)
+  stopifnot("iPSC FDR missing for a Stem III signature event" = !anyNA(fdr))
+  data.frame(gene = sig3$gene_symbol, delta_wb_ly = sig3$delta_wb_ly,
+             delta_ip = colMeans(s3$logit_psi[renu, , drop = FALSE]) -
+                        colMeans(s3$logit_psi[kolf, , drop = FALSE]),
+             fdr_sig = fdr < 0.05,
+             DIV = factor(DIVS_LABEL[k], levels = DIVS_LABEL), stringsAsFactors = FALSE)
+}))
+sc3$fill_col <- ifelse(sc3$fdr_sig, PAL_STEM3, NA)
+ann_c <- do.call(rbind, lapply(DIVS_LABEL, function(div) {
+  d <- sc3[sc3$DIV == div, ]
+  data.frame(DIV = factor(div, levels = DIVS_LABEL),
+             r2 = cor(d$delta_wb_ly, d$delta_ip)^2, n_fdr = sum(d$fdr_sig))
+}))
+ann_c$label <- sprintf("R\u00b2 = %.2f", ann_c$r2)
+cat("\nPanel C (Stem III events in iPSCs): R^2 and n FDR < 0.05 per DIV:\n")
+print(ann_c[, c("DIV", "r2", "n_fdr")], row.names = FALSE, digits = 2)
+
+lim3 <- ceiling(max(abs(c(sc3$delta_wb_ly, sc3$delta_ip))) * 10) / 10
+leg3 <- data.frame(delta_wb_ly = rep(-10 * lim3, 2), delta_ip = rep(-10 * lim3, 2),
+                   fdr_sig = c(TRUE, FALSE), DIV = factor(DIVS_LABEL[1], levels = DIVS_LABEL))
+# Labels: every gene in DIV1 (as Figure 4C); in later DIVs only the events at
+# iPSC FDR < 0.05
+lab3 <- sc3[sc3$DIV == DIVS_LABEL[1] | sc3$fdr_sig, ]
+
+fig_c3 <- ggplot(sc3, aes(delta_wb_ly, delta_ip)) +
+  geom_hline(yintercept = 0, colour = "grey60", linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = "grey60", linewidth = 0.3) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey60", linewidth = 0.3) +
+  geom_point(aes(fill = fill_col), colour = PAL_STEM3, shape = 21, size = 2.2, stroke = 0.6) +
+  scale_fill_identity() +
+  geom_point(data = leg3, aes(shape = fdr_sig), colour = "grey30", size = 1.8) +
+  scale_shape_manual(name = NULL, values = c(`TRUE` = 16, `FALSE` = 1),
+                     labels = c(`TRUE` = "iPSC FDR < 0.05", `FALSE` = "iPSC FDR \u2265 0.05")) +
+  geom_text_repel(data = lab3, aes(label = gene), colour = PAL_STEM3, size = 2.2,
+                  fontface = "italic", segment.size = 0.2, segment.alpha = 0.5,
+                  box.padding = 0.3, point.padding = 0.15, min.segment.length = 0,
+                  max.overlaps = Inf, seed = 1) +
+  geom_text(data = ann_c, aes(x = -lim3, y = lim3, label = label), inherit.aes = FALSE,
+            hjust = 0, vjust = 1, size = 2.6, colour = "grey20") +
+  facet_wrap(~ DIV, nrow = 1) +
+  coord_cartesian(xlim = c(-lim3, lim3), ylim = c(-lim3, lim3)) +
+  labs(x = "WB + lymphocyte mean \u0394 logit-PSI (Stem III - controls)",
+       y = "\u0394 logit-PSI\n(iPSC ReNU - KOLF)") +
+  pub_theme +
+  theme(strip.text = element_text(size = 8, face = "bold"), strip.background = element_blank(),
+        legend.position = "bottom", legend.key.size = unit(2.5, "mm"),
+        legend.text = element_text(size = 7))
+
+ps3$DIV_label <- factor(toupper(ps3$DIV), levels = DIVS_LABEL)
+ps3$CellLine  <- factor(ps3$group, levels = c("KOLF", "ReNU"))
+ann_d <- ps3 %>% group_by(DIV_label, CellLine) %>%
+  summarise(median_p = median(lasso_prob), .groups = "drop")
+ann_d$label <- sprintf("median = %.2f", ann_d$median_p)
+cat("\nPanel D Stem III P(case) median by DIV/CellLine:\n"); print(as.data.frame(ann_d), row.names = FALSE)
+cat(sprintf("Panel D: ReNU called (P > 0.5): %d/%d; max ReNU P = %.3f; max KOLF P = %.2g\n",
+            sum(ps3$lasso_prob[ps3$group == "ReNU"] > 0.5), sum(ps3$group == "ReNU"),
+            max(ps3$lasso_prob[ps3$group == "ReNU"]), max(ps3$lasso_prob[ps3$group == "KOLF"])))
+
+set.seed(1)
+fig_d3 <- ggplot(ps3, aes(CellLine, lasso_prob, colour = CellLine)) +
+  geom_jitter(width = 0.12, height = 0, size = 1.5, alpha = 0.85) +
+  geom_errorbar(data = ann_d, aes(x = CellLine, ymin = median_p, ymax = median_p, colour = CellLine),
+                inherit.aes = FALSE, width = 0.35, linewidth = 0.6) +
+  geom_text(data = ann_d, aes(x = CellLine, y = median_p, label = label),
+            vjust = -1.4, size = 2.2, show.legend = FALSE) +
+  scale_colour_manual(values = c(KOLF = PAL_DISC, ReNU = PAL_STEM3), name = NULL) +
+  scale_y_continuous(limits = c(0, 1.1), breaks = c(0, 0.25, 0.5, 0.75, 1.0)) +
+  facet_wrap(~ DIV_label, nrow = 1) +
+  labs(x = NULL, y = "Stem III signature\nP(case)") +
+  pub_theme +
+  theme(strip.text = element_text(size = 8, face = "bold"), strip.background = element_blank(),
+        axis.text.x = element_text(size = 7), legend.position = "none",
+        plot.margin = margin(12, 2, 2, 2))   # room between tag D and the y-axis title
+
 # ---- Combine into Figure S8 with patchwork ----------------------------------
-fig_s7 <- (fig_a | fig_b_or) +
+fig_s7 <- (fig_a | fig_b_or) / fig_c3 / fig_d3 +
+  plot_layout(heights = c(1.3, 0.8, 0.6)) +
   plot_annotation(tag_levels = "A") &
   theme(plot.tag          = element_text(face = "bold", size = 14),
         plot.tag.position = c(0, 1))
 
 fig_w_mm <- 170
-fig_h_mm <- 75
+fig_h_mm <- 170
 
-ggsave(OUT_PDF, plot = fig_s7, width = fig_w_mm, height = fig_h_mm, units = "mm", bg = "white")
+# cairo_pdf for the Unicode Delta / superscript 2 / >= in panels C/D
+ggsave(OUT_PDF, plot = fig_s7, width = fig_w_mm, height = fig_h_mm, units = "mm", bg = "white",
+       device = cairo_pdf)
 ggsave(OUT_PNG, plot = fig_s7, width = fig_w_mm, height = fig_h_mm, units = "mm", dpi = 600, bg = "white")
 
 cat(sprintf("Figure S8 saved to: %s and %s\n", OUT_PDF, OUT_PNG))

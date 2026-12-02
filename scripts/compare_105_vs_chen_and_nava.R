@@ -13,11 +13,6 @@
 #     A5SS event, e.g. MADD; the raw 148-row table is the complete,
 #     unambiguous reference).
 #
-# Also checks the 10 distinct insT/Stem III LASSO-selected signature events
-# against both lists (signature identities are no longer GEL-protected for
-# this comparison -- already exported through the airlock, confirmed by
-# the project owner).
-#
 # All matching is by EXACT coord_nostrand (chr:6-coordinates) -- gene-symbol
 # overlap is never used as a match on its own; a gene can have multiple
 # distinct A5SS events (see CLAUDE.md rMATS quirks / project_chen_et_al_
@@ -30,13 +25,15 @@
 # exact, 0bp residual, across every real match in both cohorts).
 #
 # Inputs:
-#   outputs/supplementary_tables/Table_S1_candidate_events.csv (Table S1)
+#   outputs/supplementary_tables/Table_S1_candidate_events.csv
+#       all-sample shared pool (105 A5SS events significant in both cohorts,
+#       every case vs every control; the submitted manuscript's Table S1).
+#       Reproduced on GEL by scripts/gel/export_a5ss_candidate_full_table.R all
 #   data/Chen_et_al/Chen_table_s3.tsv
 #   data/gel_rmats_tables/A5SS_summary.csv
 #   data/nava_rmats_tables/A5SS.MATS.JC.txt
 #   data/nava_rmats_tables/A5SS.MATS.JCEC.txt (gunzip .gz first if needed)
 #   data/nava_rmats_tables/41588_2025_2184_MOESM4_ESM.xlsx
-#   data/splicing_signature/insT_stemIII_export/{insT,stemIII}_signature_export.csv
 #
 # Outputs:
 #   outputs/chen_et_al_comparison.csv               (per gene x cohort, Chen search)
@@ -44,7 +41,6 @@
 #   outputs/venn_105_vs_nava_our_only_reasons.csv   (per-event categorisation:
 #                                                    first Nava row-filter that
 #                                                    drops each our-only event)
-#   outputs/signature_vs_chen_nava.csv              (10 signature events vs both lists)
 #
 # Run: Rscript scripts/compare_105_vs_chen_and_nava.R
 # =============================================================================
@@ -59,11 +55,14 @@ coord_nostrand <- function(df) {
         df$shortES, df$shortEE, df$flankingES, df$flankingEE, sep = ":")
 }
 
-# Load the 105-event sig-in-both A5SS pool from Table S1 (single source of
-# truth). Table S1's column names differ from the earlier reconstruct output
+# Load the 105-event sig-in-both A5SS pool (all-sample candidate table).
+# Its column names differ from the earlier reconstruct output
 # and it doesn't carry a coord_nostrand column, so rebuild it from the 6
 # rMATS coordinate columns and remap FDR names to this script's r105 schema.
-s1 <- read.csv("outputs/supplementary_tables/Table_S1_candidate_events.csv",
+POOL_ALL_CSV <- "outputs/supplementary_tables/Table_S1_candidate_events.csv"
+stopifnot("105-event pool table (submitted Table S1) not found" =
+            file.exists(POOL_ALL_CSV))
+s1 <- read.csv(POOL_ALL_CSV,
                stringsAsFactors = FALSE)
 s1_coord_nostrand <- paste(s1$chr,
                             s1$longExonStart_0base, s1$longExonEnd_1based,
@@ -79,7 +78,7 @@ r105 <- data.frame(
 stopifnot(nrow(r105) == 105L)
 
 # =============================================================================
-# 1. Chen et al. donor-in-pool check (12 events vs our 105 Table S1 pool)
+# 1. Chen et al. donor-in-pool check (12 events vs our 105-event pool)
 # For each of Chen's 12 events, anchor to a single donor coordinate
 # (strand-aware), then check whether that donor position exactly matches
 # either the long-form or short-form donor of any of our 105 A5SS events
@@ -102,7 +101,7 @@ chen$strand <- ifelse(chen$strand == "forward", "+", "-")
 #   - strand: donor = chen$end (no offset)
 chen$donor_ref <- ifelse(chen$strand == "+", chen$start - 1L, chen$end)
 
-# Our 105-event A5SS pool donors, strand-aware. In Table S1 the fixed
+# Our 105-event A5SS pool donors, strand-aware. In the candidate table the fixed
 # boundary is longExonStart_0base==shortES_0base (+strand) or
 # longExonEnd_1based==shortEE_1based (-strand); the VARIABLE donor is on
 # the opposite side.
@@ -137,7 +136,7 @@ chen_verdict <- do.call(rbind, lapply(seq_len(nrow(chen)), function(i) {
     stringsAsFactors = FALSE)
 }))
 
-cat("=== Chen et al. (n=12) vs our 105-event Table S1 pool ===\n")
+cat("=== Chen et al. (n=12) vs our 105-event pool ===\n")
 cat("Match rule: Chen donor position == donor_long OR donor_short of an A5SS event on the same chr + strand.\n\n")
 print(chen_verdict, row.names = FALSE)
 cat(sprintf("\nMatched: %d / %d Chen events\n",
@@ -257,27 +256,5 @@ print(table(reasons_b))
 out105 <- data.frame(coord_nostrand = overlap_105_t12, stringsAsFactors = FALSE)
 out105$gene_symbol <- r105$gene_symbol[match(out105$coord_nostrand, r105$coord_nostrand)]
 write.csv(out105, "outputs/nava_supp_table12_comparison.csv", row.names = FALSE)
-
-# =============================================================================
-# 3. Signature (insT + Stem III, 10 distinct events) vs both lists
-# =============================================================================
-inst <- read.csv("data/splicing_signature/insT_stemIII_export/insT_signature_export.csv", stringsAsFactors = FALSE)
-stem <- read.csv("data/splicing_signature/insT_stemIII_export/stemIII_signature_export.csv", stringsAsFactors = FALSE)
-sig_key <- function(df) paste(df$chr, df$longExonStart_0base, df$longExonEnd_1based,
-                               df$shortES_0base, df$shortEE_1based, df$flankingES_0base, df$flankingEE_1based, sep = ":")
-inst$key <- sig_key(inst); inst$signature <- "insT"
-stem$key <- sig_key(stem); stem$signature <- "stemIII"
-sig <- rbind(inst[, c("gene_symbol", "key", "signature")], stem[, c("gene_symbol", "key", "signature")])
-sig <- aggregate(signature ~ gene_symbol + key, sig, paste, collapse = "+")
-stopifnot("Expected 10 distinct signature events (6+6, 2 shared)" = nrow(sig) == 10L)
-
-chen_matched_events <- unique(unlist(strsplit(
-  chen_verdict$matched_events[chen_verdict$in_105_pool], ";", fixed = TRUE)))
-sig$in_chen <- sig$key %in% chen_matched_events
-sig$in_nava_supp_table12 <- sig$key %in% t12$key
-
-cat("\n=== Signature events (insT + Stem III, n=10) vs Chen / Nava Supp Table 12 ===\n")
-print(sig[, c("gene_symbol", "signature", "in_chen", "in_nava_supp_table12")], row.names = FALSE)
-write.csv(sig, "outputs/signature_vs_chen_nava.csv", row.names = FALSE)
 
 cat("\nDone.\n")

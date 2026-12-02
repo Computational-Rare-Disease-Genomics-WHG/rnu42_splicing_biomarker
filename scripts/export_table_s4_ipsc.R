@@ -3,23 +3,24 @@
 # export_table_s4_ipsc.R
 # Two-in-one export:
 #
-#   (1) Annotate Table 1 (outputs/candidate_table/a5ss_candidate_full_table.csv,
-#       the 105-event GEL/Nava-concordant-or-discordant A5SS candidate pool)
+#   (1) Annotate the insT candidate table (strict feature selection, airlock
+#       export 3852171732744273920; 92 A5SS events significant in both cohorts,
+#       85 concordant)
 #       against the local iPSC rMATS runs (4 DIVs, ReNU vs KOLF): quantified
 #       flag, raw PValue/FDR, delta logit-PSI (ReNU - KOLF) per DIV.
 #       Matching + delta-logit-PSI reuse the exact methodology figure4.R Panel
 #       B uses (coord_nostrand join, bb-logit-PSI = logit((IJC+0.5)/(IJC+SJC+1))).
-#       -> outputs/candidate_table/table1_ipsc_annotated.csv
+#       -> outputs/strict_featsel/table1_ipsc_annotated.csv
 #       Load-bearing: figure4.R and figure_s8.R read this file.
 #
 #   (2) Pivot the concordant subset into Supplementary Table S4 (long
 #       format, one row per event x DIV) with novel/annotated splice-site
 #       classification against gencode v49. Column names/types match
 #       Table S1 so the two tables join directly on event_id.
-#       -> outputs/candidate_table/table_s4_ipsc.csv
+#       -> outputs/strict_featsel/table_s4_ipsc.csv
 #
 # Inputs:
-#   outputs/candidate_table/a5ss_candidate_full_table.csv  (Table 1, 105 rows)
+#   data/splicing_signature/strict_featsel_export/documents_20261202/a5ss_candidate_table_insT.csv
 #   data/splicing/div{1,5,9,14}/A5SS.MATS.JC.txt            (local iPSC rMATS)
 #   data/reference/gencode.v49.primary_assembly.annotation.gtf.gz
 #
@@ -31,9 +32,9 @@ suppressPackageStartupMessages({
   library(dplyr)
 })
 
-CANDIDATE_CSV <- "outputs/candidate_table/a5ss_candidate_full_table.csv"
-OUT_TABLE1    <- "outputs/candidate_table/table1_ipsc_annotated.csv"
-OUT_TABLE_S4  <- "outputs/candidate_table/table_s4_ipsc.csv"
+CANDIDATE_CSV <- "data/splicing_signature/strict_featsel_export/documents_20261202/a5ss_candidate_table_insT.csv"
+OUT_TABLE1    <- "outputs/strict_featsel/table1_ipsc_annotated.csv"
+OUT_TABLE_S4  <- "outputs/strict_featsel/table_s4_ipsc.csv"
 GTF_PATH      <- "data/reference/gencode.v49.primary_assembly.annotation.gtf.gz"
 SS_CACHE_PATH <- "data/reference/gencode_v49_ss_set.rds"
 

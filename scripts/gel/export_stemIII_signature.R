@@ -5,15 +5,15 @@
 # portable CSV + metadata text file (parallel to export_insT_signature.R).
 #
 # Inputs:
-#   outputs/loo_results_stemIII_lasso.rds  (selected_idx, a5ss_cand, fit_at_1se,
+#   outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds  (selected_idx, a5ss_cand, fit_at_1se,
 #                                           gel_ctrl_means, nava_ctrl_means,
 #                                           y_train, cohort_train)
 #   data/rmats/A5SS.MATS.JC.txt            (ENSG + strand lookup by coordinates)
 #
 # Outputs:
-#   outputs/stemIII_signature_export.csv        (K rows: coordinates, direction,
+#   outputs/strict_featsel/stemIII_signature_export.csv        (K rows: coordinates, direction,
 #                                                beta, gene_symbol, ENSG, rank)
-#   outputs/stemIII_signature_export_meta.txt   (intercept, lambda.1se, K,
+#   outputs/strict_featsel/stemIII_signature_export_meta.txt   (intercept, lambda.1se, K,
 #                                                training counts, scoring formula)
 #
 # Run on GEL:
@@ -49,10 +49,10 @@ invisible(local({
 }))
 
 # ---- 1. Configuration -------------------------------------------------------
-LOO_PATH   <- Sys.getenv("STEMIII_LOO", "outputs/loo_results_stemIII_lasso.rds")
+LOO_PATH   <- Sys.getenv("STEMIII_LOO", "outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds")
 RMATS_DIR  <- Sys.getenv("GEL_RMATS_DIR", "data/rmats")
-OUT_CSV    <- Sys.getenv("OUT_CSV",  "outputs/stemIII_signature_export.csv")
-OUT_META   <- Sys.getenv("OUT_META", "outputs/stemIII_signature_export_meta.txt")
+OUT_CSV    <- Sys.getenv("OUT_CSV",  "outputs/strict_featsel/stemIII_signature_export.csv")
+OUT_META   <- Sys.getenv("OUT_META", "outputs/strict_featsel/stemIII_signature_export_meta.txt")
 SCHEMA_VER <- "stemIII-lasso-1.0"
 
 stopifnot("stemIII LOO RDS not found" = file.exists(LOO_PATH))

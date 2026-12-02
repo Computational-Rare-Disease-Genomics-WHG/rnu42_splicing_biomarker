@@ -16,36 +16,39 @@
 #
 #   Panel A - Stem III LASSO coefficient bar (by coef magnitude). Moved from
 #             figure2.R panel B/C/D restructure.
-#   Panel B - Stem III event annotation table: one row per Stem III-only
+#   Panel B - Stem III LASSO predicted P(case) by cohort: matched controls vs
+#             training vs held-out Stem III carriers (mirrors figure2.R Panel B).
+#   Panel C - Stem III event annotation table: one row per Stem III-only
 #             signature event. WB-only mean PSI (ctrl vs Stem III carriers,
 #             %, oriented to the orange Stem III-associated track) | per-track
 #             transcript annotation tier (MANE/Alternate/Unannotated, left of
 #             the diagram) | Protein consequence | NMD. Analogous to
 #             figure2.R Panel C but for the Stem III-specific events (events
 #             in stemIII set not shared with insT set).
-#   Panel C - Stem III LASSO P(case) boxplot by variant group (matched
-#             controls / n.64_65insT / other T-loop / Stem III / n.72_73del /
-#             biallelic RNU4-2), with the ~6k unmatched whole-blood controls
+#   Panel D - Stem III LASSO P(case) boxplot by variant group (held-out
+#             matched controls / n.64_65insT / other T-loop / held-out Stem
+#             III / n.72_73del / biallelic RNU4-2; no training sample is
+#             shown), with the ~6k unmatched whole-blood controls
 #             folded in as an extra violin category (no jitter) rather than
 #             a separate panel -- matches figure2.R Panel E's category
 #             set/order/labels/palette.
-#   Panel D - Heatmap of direction-oriented bb-logit-PSI deviation across
+#   Panel E - Heatmap of direction-oriented bb-logit-PSI deviation across
 #             all insT + stemIII signature sites, for all carriers; rows =
 #             sites (T-loop | Shared | Stem III), cols = cases (T-loop |
 #             Stem III | unassigned). Moved from figure2.R's old panel D.
 #
 # Primary inputs:
-#   outputs/loo_results_insT_lasso.rds
-#   outputs/loo_results_stemIII_lasso.rds
+#   outputs/strict_featsel/loo_results_insT_lasso_strict.rds
+#   outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds
 #   outputs/psi_matrix.rds
 #   outputs/nava_psi_matrix.rds
-#   outputs/gel_controls_psi_cand_pool.rds
-#   outputs/a5ss_candidate_full_table.csv
+#   outputs/strict_featsel/gel_controls_psi_strict_pool.rds
+#   outputs/strict_featsel/a5ss_candidate_table_stemIII.csv
 #   data/biallelic_rnu42_platekeys.txt
 #
 # Outputs:
-#   outputs/figures/figure3.pdf
-#   outputs/figure3_summary.rds   (counts + stats; airlock-safe)
+#   outputs/strict_featsel/figures/figure3.pdf
+#   outputs/strict_featsel/figure3_summary.rds   (counts + stats; airlock-safe)
 #
 # Run from workspace root: pixi run Rscript scripts/gel/figure3.R
 #
@@ -90,22 +93,22 @@ suppressPackageStartupMessages({
 })
 
 # ---- 1. Configuration ------------------------------------------------------
-LOO_PATH        <- Sys.getenv("LOO_RDS",         "outputs/loo_results_insT_lasso.rds")
-STEMIII_LOO_PATH <- Sys.getenv("STEMIII_LOO_RDS","outputs/loo_results_stemIII_lasso.rds")
+LOO_PATH        <- Sys.getenv("LOO_RDS",         "outputs/strict_featsel/loo_results_insT_lasso_strict.rds")
+STEMIII_LOO_PATH <- Sys.getenv("STEMIII_LOO_RDS","outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds")
 GEL_PSI_PATH    <- Sys.getenv("GEL_PSI",         "outputs/psi_matrix.rds")
 NAVA_PSI_PATH   <- Sys.getenv("NAVA_PSI",        "outputs/nava_psi_matrix.rds")
 WB_RMATS_DIR    <- Sys.getenv("GEL_RMATS_DIR",   "data/rmats")
 ANNOT_PATH       <- Sys.getenv("ANNOT_CSV",
-  "outputs/a5ss_candidate_full_table.csv")
-CAND_POOL_PATH   <- Sys.getenv("CAND_POOL",      "outputs/gel_controls_psi_cand_pool.rds")
+  "outputs/strict_featsel/a5ss_candidate_table_stemIII.csv")
+CAND_POOL_PATH   <- Sys.getenv("CAND_POOL",      "outputs/strict_featsel/gel_controls_psi_strict_pool.rds")
 BIALLELIC_FILE   <- Sys.getenv("BIALLELIC_FILE", "data/biallelic_rnu42_platekeys.txt")
-STEMIII_ROB_PATH <- Sys.getenv("STEMIII_ROB_RDS", "outputs/gel_controls_stemIII_robustness.rds")
+STEMIII_ROB_PATH <- Sys.getenv("STEMIII_ROB_RDS", "outputs/strict_featsel/gel_controls_stemIII_robustness.rds")
 GENO_FILE        <- Sys.getenv("GENO_CSV",         "data/sample_genotype.csv")
 NAVA_SEV_FILE    <- Sys.getenv("NAVA_SEV",         "outputs/nava_severity_labels.csv")
 
-OUT_DIR_FIG <- "outputs/figures"
+OUT_DIR_FIG <- "outputs/strict_featsel/figures"
 OUT_FIG_3   <- file.path(OUT_DIR_FIG, "figure3.pdf")
-OUT_SUMMARY <- "outputs/figure3_summary.rds"
+OUT_SUMMARY <- "outputs/strict_featsel/figure3_summary.rds"
 
 EVENT_TYPES   <- c("SE", "A5SS", "A3SS", "MXE", "RI")
 FDR_THRESHOLD <- 0.05
@@ -130,21 +133,26 @@ PAL_SHARED  <- "#7B2D8B"   # shared insT+stemIII events
 
 dir.create(OUT_DIR_FIG, recursive = TRUE, showWarnings = FALSE)
 
-pub_theme <- theme_classic(base_size = 9) +
+# ---- Text size: one size for all text in every panel (except panel tags) ----
+# geom_text/annotate sizes are in mm, hence the / .pt conversion.
+TXT_PT   <- 7
+TXT_GEOM <- TXT_PT / ggplot2::.pt
+
+pub_theme <- theme_classic(base_size = TXT_PT) +
   theme(panel.grid.minor = element_blank(),
         strip.background = element_blank(),
-        strip.text       = element_text(size = 9, face = "bold"),
-        axis.text        = element_text(size = 9),
-        axis.title       = element_text(size = 9),
-        plot.title       = element_text(size = 9),
-        legend.title     = element_text(size = 9),
-        legend.text      = element_text(size = 9),
+        strip.text       = element_text(size = TXT_PT, face = "plain"),
+        axis.text        = element_text(size = TXT_PT),
+        axis.title       = element_text(size = TXT_PT),
+        plot.title       = element_text(size = TXT_PT),
+        legend.title     = element_text(size = TXT_PT),
+        legend.text      = element_text(size = TXT_PT),
         plot.margin      = margin(2, 2, 2, 2))
 
 placeholder_panel <- function(label, msg) {
   ggplot() +
     annotate("text", x = 0.5, y = 0.5, label = msg,
-             size = 3, colour = "grey40") +
+             size = TXT_GEOM, colour = "grey40") +
     theme_void() +
     theme(panel.border = element_rect(fill = NA, colour = "grey70",
                                       linewidth = 0.3),
@@ -347,15 +355,21 @@ coef_s3_df <- data.frame(
 fig_s3_A1 <- ggplot(coef_s3_df, aes(x = gene_lab, y = coef, fill = signature)) +
   geom_col(width = 0.5) +
   scale_fill_manual(values = c(Shared = PAL_WB, `Stem III-only` = PAL_STEMIII),
-                    name = "Signature") +
+                    name = NULL) +   # no title: a 2-row legend clears the bars below it
   scale_x_discrete(expand = expansion(add = 0.6)) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   labs(x = NULL, y = "LASSO coef (lambda.1se)") +
   pub_theme +
-  theme(axis.text.x    = element_text(size = 7, face = "italic", angle = 45, hjust = 1),
-        legend.position = "bottom",
-        legend.key.size = unit(3, "mm"),
-        legend.text     = element_text(size = 9),
+  # Legend inside the plot area (top-right) so the panel's plotting area
+  # matches figure2.R Panel A, which has no legend
+  theme(axis.text.x    = element_text(size = TXT_PT, face = "italic", angle = 45, hjust = 1),
+        legend.position = c(1, 1),
+        legend.justification = c(1, 1),
+        # no box or padding: the legend stays clear of the GNB1 bar
+        legend.background = element_blank(),
+        legend.margin   = margin(0, 0, 0, 0),
+        legend.key.size = unit(2.5, "mm"),
+        legend.text     = element_text(size = TXT_PT),
         plot.margin     = margin(12, 4, 12, 4))
 
 # A2: P(case) by group (+ unmatched controls, merged in like figure2.R
@@ -384,20 +398,30 @@ stem3_pc_s3      <- all_cases_s3[!is.na(all_cases_s3$region_bucket) &
 del_pc_s3        <- all_cases_s3[!is.na(all_cases_s3$hgvs) &
                                     all_cases_s3$hgvs == HGVS_DEL72, ]
 
-ctrl_prob_s3   <- c(sIII_prob_gel_s3[gel_ctrl_ids_s3], sIII_prob_nava_s3[nava_ctrl_ids_s3])
+# Held-out samples only for the groups the Stem III model was trained on:
+# matched controls = the 6 held-out controls (as figure2.R Panel E), Stem III
+# = the held-out case(s). The other groups never trained the model.
+ho_ctrl_s3   <- stemIII_loo_s3$ho_eval[stemIII_loo_s3$ho_eval$group == "control", c("sample_id", "cohort")]
+ctrl_prob_s3 <- get_sIII_prob_s3(ho_ctrl_s3)
+stem3_ho_s3  <- stem3_pc_s3[!stem3_pc_s3$sample_id %in% stemIII_loo_s3$sample_ids_train, ]
+stopifnot("Expected 6 held-out matched controls" = length(ctrl_prob_s3) == 6L && !anyNA(ctrl_prob_s3),
+          "Expected 1 held-out Stem III case" = nrow(stem3_ho_s3) == 1L,
+          "Training samples in a Panel D group" =
+            !any(c(inst_tloop_s3$sample_id, noninst_tloop_s3$sample_id, del_pc_s3$sample_id) %in%
+                 stemIII_loo_s3$sample_ids_train))
 
 a2_df <- data.frame(
   prob  = c(ctrl_prob_s3,
             get_sIII_prob_s3(inst_tloop_s3),
             get_sIII_prob_s3(noninst_tloop_s3),
-            get_sIII_prob_s3(stem3_pc_s3),
+            get_sIII_prob_s3(stem3_ho_s3),
             get_sIII_prob_s3(del_pc_s3),
             bial_sIII_prob_s3),
   group = c(
     rep(cat_new_ctrl_s3,   length(ctrl_prob_s3)),
     rep(cat_tloop_inst_s3, nrow(inst_tloop_s3)),
     rep(cat_tloop_ni_s3,   nrow(noninst_tloop_s3)),
-    rep(cat_stem3_only_s3, nrow(stem3_pc_s3)),
+    rep(cat_stem3_only_s3, nrow(stem3_ho_s3)),
     rep(cat_del72_s3,      nrow(del_pc_s3)),
     rep(cat_biallelic_s3,  length(bial_sIII_prob_s3))),
   stringsAsFactors = FALSE)
@@ -451,7 +475,8 @@ c_pal_s3 <- c(
   "Biallelic RNU4-2"      = PAL_SEVERE)
 
 x_labels_s3a2 <- setNames(shared_grp_lev_s3, shared_grp_lev_s3)
-x_labels_s3a2[cat_new_ctrl_s3]  <- "Matched\ncontrols"
+x_labels_s3a2[cat_new_ctrl_s3]  <- "Held-out\ncontrols"
+x_labels_s3a2[cat_stem3_only_s3] <- "Stem III\n(held out)"
 x_labels_s3a2[cat_biallelic_s3] <- "Biallelic\nRNU4-2"
 x_labels_s3a2[cat_unmatched_s3] <- sprintf("WB controls\n(n=%s)",
                                            format(n_ctrl_s3a3, big.mark = ","))
@@ -481,6 +506,10 @@ auc_two_sample <- function(case_scores, ctrl_scores) {
   U <- sum(r[seq_along(case_scores)]) - length(case_scores) * (length(case_scores) + 1L) / 2
   U / (length(case_scores) * length(ctrl_scores))
 }
+# Smallest p the Wilcoxon test (normal approximation) can give for groups
+# of n1 and n2 -- complete separation. Used to skip tests that can never reject.
+min_attainable_p_s3 <- function(n1, n2)
+  wilcox.test(n2 + seq_len(n1), seq_len(n2), exact = FALSE)$p.value
 format_p_sci <- function(p) {
   if (p >= 0.001) return(sprintf("p == %.3f", p))
   exp10  <- floor(log10(p))
@@ -489,8 +518,31 @@ format_p_sci <- function(p) {
   sprintf("p == %.1f %%*%% 10^%d", mant_r, exp10)
 }
 format_p_sci_vec_s3 <- function(p) vapply(p, format_p_sci, character(1L))
+# Compact form for panel D's narrow group columns: no "p =" prefix (the
+# legend says these are BH-adjusted p-values) and one significant figure
+# below 0.001, as figure_s6.R panel A.
+format_p_compact_s3 <- function(p) {
+  if (is.na(p)) return("\"ns\"")
+  if (p >= 0.001) return(sprintf("\"%.3f\"", p))
+  exp10 <- floor(log10(p))
+  mant  <- round(p / 10^exp10)
+  if (mant >= 10) { mant <- 1; exp10 <- exp10 + 1 }
+  sprintf("%d %%*%% 10^%d", mant, exp10)
+}
 
-panelC_groups_s3 <- setdiff(shared_grp_lev_s3, cat_new_ctrl_s3)
+# Row 1 only: each group vs the held-out matched controls. The held-out
+# Stem III group (n = 1) is shown but not tested, and there is no row vs
+# Stem III (one held-out Stem III case).
+# A comparison is tested only if complete separation could give p < 0.05
+# (same Wilcoxon normal approximation as the test itself); otherwise the
+# test could never reject. Untested groups are still plotted.
+n_by_grp_s3 <- table(factor(a2_df$group, levels = shared_grp_lev_s3))
+panelC_cand_s3   <- setdiff(shared_grp_lev_s3, cat_new_ctrl_s3)
+panelC_groups_s3 <- panelC_cand_s3[vapply(panelC_cand_s3, function(g)
+  n_by_grp_s3[[g]] > 0L && min_attainable_p_s3(n_by_grp_s3[[g]], length(ctrl_prob_s3)) < 0.05,
+  logical(1L))]
+cat(sprintf("Panel C: not tested (p < 0.05 unattainable): %s\n",
+            paste(setdiff(panelC_cand_s3, panelC_groups_s3), collapse = ", ")))
 panelC_p_s3   <- vapply(panelC_groups_s3, function(g)
   wilcox.test(a2_df$prob[a2_df$group == g], ctrl_prob_s3, exact = FALSE)$p.value, numeric(1L))
 panelC_auc_s3 <- vapply(panelC_groups_s3, function(g)
@@ -499,51 +551,46 @@ panelC_p_adj_s3 <- setNames(p.adjust(panelC_p_s3, method = "BH"), panelC_groups_
 panelC_auc_s3    <- setNames(panelC_auc_s3, panelC_groups_s3)
 
 for (g in panelC_groups_s3)
-  cat(sprintf("Panel C %s vs matched controls: p=%.3e (BH=%.3e) AUC=%.3f n=%d\n",
+  cat(sprintf("Panel C %s vs held-out matched controls: p=%.3e (BH=%.3e) AUC=%.3f n=%d\n",
               g, panelC_p_s3[[g]], panelC_p_adj_s3[[g]], panelC_auc_s3[[g]],
               sum(a2_df$group == g)))
-
-stem3_vals_s3 <- a2_df$prob[a2_df$group == cat_stem3_only_s3]
-panelC_vs_stem3_groups_s3 <- c(cat_tloop_inst_s3, cat_tloop_ni_s3, cat_del72_s3)
-panelC_vs_stem3_p_s3   <- vapply(panelC_vs_stem3_groups_s3, function(g)
-  wilcox.test(a2_df$prob[a2_df$group == g], stem3_vals_s3, exact = FALSE)$p.value, numeric(1L))
-panelC_vs_stem3_auc_s3 <- vapply(panelC_vs_stem3_groups_s3, function(g)
-  auc_two_sample(a2_df$prob[a2_df$group == g], stem3_vals_s3), numeric(1L))
-panelC_vs_stem3_p_adj_s3 <- setNames(p.adjust(panelC_vs_stem3_p_s3, method = "BH"),
-                                     panelC_vs_stem3_groups_s3)
-panelC_vs_stem3_auc_s3   <- setNames(panelC_vs_stem3_auc_s3, panelC_vs_stem3_groups_s3)
-
-for (g in panelC_vs_stem3_groups_s3)
-  cat(sprintf("Panel C %s vs Stem III: p=%.3e (BH=%.3e) AUC=%.3f n=%d\n",
-              g, panelC_vs_stem3_p_s3[[g]], panelC_vs_stem3_p_adj_s3[[g]],
-              panelC_vs_stem3_auc_s3[[g]], sum(a2_df$group == g)))
+cat(sprintf("Panel C held-out Stem III P(case): %s (highest held-out control %.3g)\n",
+            paste(signif(a2_df$prob[a2_df$group == cat_stem3_only_s3], 3), collapse = ", "),
+            max(ctrl_prob_s3)))
 
 cat("\nPanel C median P(case) per group:\n")
 for (g in shared_grp_lev_s3)
-  cat(sprintf("  %s: median=%.3f n=%d\n", g,
+  cat(sprintf("  %s: median=%.3g n=%d\n", g,
               median(a2_df$prob[a2_df$group == g], na.rm = TRUE),
               sum(a2_df$group == g)))
 
-Y_CTRL_S3  <- 1.24
-Y_STEM3_S3 <- 1.08
-
-panelC_row1_ann_s3 <- data.frame(
-  group = factor(panelC_groups_s3, levels = shared_grp_lev_s3), y = Y_CTRL_S3,
-  label = format_p_sci_vec_s3(panelC_p_adj_s3[panelC_groups_s3]),
-  stringsAsFactors = FALSE)
-panelC_row2_ann_s3 <- data.frame(
-  group = factor(panelC_vs_stem3_groups_s3, levels = shared_grp_lev_s3), y = Y_STEM3_S3,
-  label = format_p_sci_vec_s3(panelC_vs_stem3_p_adj_s3[panelC_vs_stem3_groups_s3]),
-  stringsAsFactors = FALSE)
-
-PANELC_Y_LIM <- c(0, 1.32)
+# Comparison lines drawn as a staircase (same as figure2.R Panel E): each
+# line runs from the held-out matched controls to the compared group, the
+# nearest group's line highest, with the p-value just above the line's right
+# end. Y positions are data units; nudge Y_ROW1_LOW_S3 / STAIR_STEP_S3 if
+# labels touch at the final panel size.
+STAIR_STEP_S3  <- 0.04
+Y_ROW1_LOW_S3  <- 1.06
+PANELC_Y_LIM <- c(0, Y_ROW1_LOW_S3 + (length(panelC_groups_s3) - 1L) * STAIR_STEP_S3 + 0.12)
 PANELC_Y_BRK <- seq(0, 1, 0.25)
 
-# Row labels ("vs matched controls" / "vs Stem III") deliberately omitted --
-# to be added manually in Illustrator. A same-plot clip="off" annotation
-# broke alignment as category count changed, and a separate patchworked
-# label column broke alignment between A and C row heights; not worth
-# fighting further for two lines of static text.
+stair_layers_s3 <- function(ref, groups, labels, lev, y_low, step, pad = 0.015) {
+  x_ref <- match(ref, lev); x_g <- match(groups, lev)
+  stopifnot(!is.na(x_ref), !anyNA(x_g), all(x_g > x_ref))
+  o <- order(x_g)
+  d <- data.frame(x = x_ref, xend = x_g[o],
+                  y = y_low + (rev(seq_along(o)) - 1L) * step,
+                  label = unname(labels[o]), stringsAsFactors = FALSE)
+  list(geom_segment(data = d, aes(x = x, xend = xend, y = y, yend = y),
+                    colour = "grey40", linewidth = 0.3, inherit.aes = FALSE),
+       geom_text(data = d, aes(x = xend, y = y + pad, label = label),
+                 parse = TRUE, size = TXT_GEOM, colour = "grey20",
+                 hjust = 0.5, vjust = 0, inherit.aes = FALSE))
+}
+
+# Row label ("vs held-out matched controls") deliberately omitted -- added
+# manually in Illustrator. A same-plot clip="off" annotation broke alignment
+# as category count changed.
 fig_s3_A2 <- ggplot(a2_df, aes(x = group, y = prob, colour = group)) +
   geom_violin(data = function(d) d[d$group == cat_unmatched_s3, ],
               aes(fill = group), colour = NA, alpha = 0.7, width = 0.7, trim = TRUE) +
@@ -557,45 +604,174 @@ fig_s3_A2 <- ggplot(a2_df, aes(x = group, y = prob, colour = group)) +
   # categorical groups keep a boxplot. IQR is unreliable at n<=3, and a
   # narrow crossbar is easier to read than a degenerate box.
   geom_boxplot(data = function(d) d[!d$group %in% c(cat_unmatched_s3, cat_tloop_ni_s3,
-                                                     cat_del72_s3, cat_biallelic_s3), ],
+                                                     cat_stem3_only_s3, cat_del72_s3,
+                                                     cat_biallelic_s3), ],
                fill = NA, outlier.shape = NA, width = 0.35, linewidth = 0.3) +
-  stat_summary(data = function(d) d[d$group %in% c(cat_tloop_ni_s3, cat_del72_s3,
-                                                    cat_biallelic_s3), ],
+  stat_summary(data = function(d) d[d$group %in% c(cat_tloop_ni_s3, cat_stem3_only_s3,
+                                                    cat_del72_s3, cat_biallelic_s3), ],
                fun = median, geom = "crossbar",
                width = 0.35, fatten = 0, linewidth = 0.3) +
   geom_jitter(data = function(d) d[d$group != cat_unmatched_s3, ],
               width = 0.10, size = 0.85, alpha = 0.75) +
-  geom_text(data = panelC_row1_ann_s3, aes(x = group, y = y, label = label),
-           parse = TRUE, size = 2.2, colour = "grey20", hjust = 0.5,
-           inherit.aes = FALSE) +
+  stair_layers_s3(cat_new_ctrl_s3, panelC_groups_s3,
+                  vapply(panelC_p_adj_s3[panelC_groups_s3], format_p_compact_s3, character(1L)),
+                  shared_grp_lev_s3, Y_ROW1_LOW_S3, STAIR_STEP_S3) +
   scale_x_discrete(limits = shared_grp_lev_s3, labels = x_labels_s3a2) +
   scale_colour_manual(values = c_pal_s3, guide = "none") +
   scale_fill_manual(values = c_pal_s3, guide = "none") +
   scale_y_continuous(limits = PANELC_Y_LIM, breaks = PANELC_Y_BRK) +
   labs(x = NULL, y = "Stem III LASSO P(case)") +
   pub_theme +
-  theme(axis.text.x = element_text(angle = 0, hjust = 0.5),
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
         plot.margin = margin(4, 4, 4, 4))
 
 # ============================================================================
-# ---- 4d. New Panel B: Stem III-only transcript schematic ------------------
-# Same make_event_schematic as figure2.R Panel B; PAL_STEMIII for cases.
+# ---- 4c2. Panel B: Stem III LASSO P(case), train vs holdout ---------------
+# Mirrors figure2.R Panel B: full-train linpred at lambda.1se through sigmoid,
+# faceted by cohort; training controls / training carriers / held-out
+# controls / held-out carriers. Groups with n<=3 get dots + median crossbar.
+# Held-out controls: the 6 held out for insT (3 per cohort). Held-out
+# carrier: Nava only (both GEL carriers trained the model), so the GEL facet
+# has no held-out Stem III column.
+# ============================================================================
+lp_train_sIII_b   <- as.numeric(stemIII_loo_s3$X_train %*% stemIII_loo_s3$fit_at_1se$beta +
+                                stemIII_loo_s3$fit_at_1se$intercept)
+prob_train_sIII_b <- setNames(sigmoid_s3(lp_train_sIII_b), stemIII_loo_s3$sample_ids_train)
+is_gel_sIII_b     <- stemIII_loo_s3$cohort_train == "GEL"
+is_case_sIII_b    <- stemIII_loo_s3$y_train == 1L
+pcm_sIII_b        <- stemIII_loo_s3$per_case_meta
+stopifnot("stemIII RDS has no holdout carriers -- rerun strict_featsel_stemIII_lasso.R" =
+            "set" %in% names(pcm_sIII_b) && any(pcm_sIII_b$set == "holdout"))
+ho_prob_sIII_b <- function(co) pcm_sIII_b$prob_full[pcm_sIII_b$cohort == co & pcm_sIII_b$set == "holdout"]
+ho_eval_sIII_b <- stemIII_loo_s3$ho_eval
+stopifnot("stemIII RDS missing ho_eval (held-out controls)" = is.data.frame(ho_eval_sIII_b))
+ho_ctrl_sIII_b <- function(co) ho_eval_sIII_b$prob[ho_eval_sIII_b$cohort == co & ho_eval_sIII_b$group == "control"]
+
+grp_ctrl_b    <- "matched controls (train)";   grp_tr_b <- "Stem III (train)"
+grp_ctrl_ho_b <- "matched controls (holdout)"; grp_ho_b <- "Stem III (holdout)"
+b_s3_vals <- list(
+  GEL  = list(ctrl    = prob_train_sIII_b[is_gel_sIII_b  & !is_case_sIII_b],
+              tr      = prob_train_sIII_b[is_gel_sIII_b  &  is_case_sIII_b],
+              ctrl_ho = ho_ctrl_sIII_b("GEL"),
+              ho      = ho_prob_sIII_b("GEL")),
+  Nava = list(ctrl    = prob_train_sIII_b[!is_gel_sIII_b & !is_case_sIII_b],
+              tr      = prob_train_sIII_b[!is_gel_sIII_b &  is_case_sIII_b],
+              ctrl_ho = ho_ctrl_sIII_b("Nava"),
+              ho      = ho_prob_sIII_b("Nava")))
+b_s3_df <- do.call(rbind, lapply(names(b_s3_vals), function(co) {
+  v <- b_s3_vals[[co]]
+  data.frame(cohort = co,
+             group  = rep(c(grp_ctrl_b, grp_tr_b, grp_ctrl_ho_b, grp_ho_b), lengths(v)),
+             prob   = unname(c(v$ctrl, v$tr, v$ctrl_ho, v$ho)), stringsAsFactors = FALSE)
+}))
+b_s3_df$group  <- factor(b_s3_df$group, levels = c(grp_ctrl_b, grp_tr_b, grp_ctrl_ho_b, grp_ho_b))
+b_s3_df$cohort <- factor(b_s3_df$cohort, levels = c("GEL", "Nava"), labels = c(WB_LAB, LY_LAB))
+has_ho_b      <- vapply(b_s3_vals, function(v) length(v$ho) > 0L,      logical(1L))
+has_ctrl_ho_b <- vapply(b_s3_vals, function(v) length(v$ctrl_ho) > 0L, logical(1L))
+stopifnot("Expected held-out controls in both cohorts" = all(has_ctrl_ho_b),
+          "Expected a held-out Stem III case in Nava only" =
+            identical(unname(has_ho_b), c(FALSE, TRUE)))
+cat("Panel B held-out Stem III cases:", paste(names(has_ho_b), lengths(lapply(b_s3_vals, `[[`, "ho")), collapse = ", "), "\n")
+b_s3_df$colour_class <- ifelse(b_s3_df$group %in% c(grp_ctrl_b, grp_ctrl_ho_b), "matched controls",
+                               paste("ReNU", as.character(b_s3_df$cohort)))
+
+# Mann-Whitney U + AUC: training cases, held-out controls and held-out
+# cases each vs the cohort's training controls, BH-adjusted jointly across
+# the tests shown (as figure2.R Panel B)
+panelB_tests_s3 <- list()
+for (co in c("GEL", "Nava")) {
+  v <- b_s3_vals[[co]]; lab <- COHORT_LABELS[[co]]
+  panelB_tests_s3 <- c(panelB_tests_s3, list(
+    list(cohort = lab, grp = "train cases",      x = 2, case = v$tr,      ctrl = v$ctrl)))
+  panelB_tests_s3 <- c(panelB_tests_s3, list(
+    list(cohort = lab, grp = "holdout controls", x = 3, case = v$ctrl_ho, ctrl = v$ctrl)))
+  if (has_ho_b[[co]])
+    panelB_tests_s3 <- c(panelB_tests_s3, list(
+      list(cohort = lab, grp = "holdout cases",    x = 4, case = v$ho,      ctrl = v$ctrl)))
+}
+# Skip comparisons where p < 0.05 is unattainable (the single held-out
+# lymphocyte case vs 18 training controls: smallest p 0.12); still plotted.
+b_attain_s3 <- vapply(panelB_tests_s3, function(t)
+  min_attainable_p_s3(length(t$case), length(t$ctrl)) < 0.05, logical(1L))
+for (t in panelB_tests_s3[!b_attain_s3])
+  cat(sprintf("Panel B %s %s: not tested (p < 0.05 unattainable, n=%d vs %d)\n",
+              t$cohort, t$grp, length(t$case), length(t$ctrl)))
+panelB_tests_s3 <- panelB_tests_s3[b_attain_s3]
+panelB_p_s3     <- vapply(panelB_tests_s3, function(t)
+  wilcox.test(t$case, t$ctrl, exact = FALSE)$p.value, numeric(1L))
+panelB_auc_s3   <- vapply(panelB_tests_s3, function(t) auc_two_sample(t$case, t$ctrl), numeric(1L))
+panelB_p_adj_s3 <- p.adjust(panelB_p_s3, method = "BH")
+for (i in seq_along(panelB_tests_s3)) {
+  t <- panelB_tests_s3[[i]]
+  cat(sprintf("Panel B %s %s vs training controls: p=%.3e (BH=%.3e) AUC=%.3f n=%d n_ctrl=%d\n",
+              t$cohort, t$grp, panelB_p_s3[i], panelB_p_adj_s3[i], panelB_auc_s3[i],
+              length(t$case), length(t$ctrl)))
+}
+panelB_ann_s3 <- data.frame(
+  cohort = factor(vapply(panelB_tests_s3, `[[`, character(1L), "cohort"),
+                  levels = c(WB_LAB, LY_LAB)),
+  x     = vapply(panelB_tests_s3, `[[`, numeric(1L), "x"),
+  # held-out controls sit near 0, so their label goes just above them
+  y     = ifelse(vapply(panelB_tests_s3, `[[`, character(1L), "grp") == "holdout controls", 0.2, 1.06),
+  label = vapply(panelB_p_adj_s3, format_p_sci, character(1L)),   # AUC printed to console only
+  stringsAsFactors = FALSE)
+# "holdout" header centred over one column (GEL: controls only) or two (Nava)
+panelB_hdr_s3 <- data.frame(
+  cohort = factor(rep(c(WB_LAB, LY_LAB), each = 2L), levels = c(WB_LAB, LY_LAB)),
+  x      = c(1.5, if (has_ho_b[["GEL"]]) 3.5 else 3, 1.5, if (has_ho_b[["Nava"]]) 3.5 else 3),
+  label  = rep(c("train", "holdout"), 2L),
+  stringsAsFactors = FALSE)
+
+fig_s3_B_prob <- ggplot(b_s3_df, aes(x = group, y = prob, colour = colour_class)) +
+  geom_boxplot(data = function(d) d[d$group == grp_ctrl_b, ],
+               fill = NA, outlier.shape = NA, width = 0.45, linewidth = 0.3) +
+  stat_summary(data = function(d) d[d$group != grp_ctrl_b, ],
+               fun = median, geom = "crossbar", width = 0.45, fatten = 0, linewidth = 0.3) +
+  geom_jitter(width = 0.13, size = 0.85, alpha = 0.75) +
+  # "train" / "holdout" header over each pair of columns; p-value directly
+  # above each group compared with the training controls (no brackets)
+  geom_text(data = panelB_hdr_s3, aes(x = x, y = 1.18, label = label), vjust = 0,
+            size = TXT_GEOM, colour = "grey20", inherit.aes = FALSE) +
+  geom_text(data = panelB_ann_s3, aes(x = x, y = y, label = label), vjust = 0,
+            parse = TRUE, size = TXT_GEOM, colour = "grey20", hjust = 0.5, inherit.aes = FALSE) +
+  scale_colour_manual(values = setNames(c(PAL_CTRL, PAL_WB, PAL_LY),
+                                        c("matched controls", paste("ReNU", WB_LAB), paste("ReNU", LY_LAB))),
+                      guide = "none") +
+  scale_y_continuous(limits = c(0, 1.28), breaks = c(0, 0.25, 0.5, 0.75, 1),
+                     expand = expansion(mult = c(0.02, 0.02))) +
+  scale_x_discrete(labels = c("matched controls (train)"   = "controls",
+                              "Stem III (train)"           = "Stem III",
+                              "matched controls (holdout)" = "controls",
+                              "Stem III (holdout)"         = "Stem III")) +
+  # free x: the GEL facet has no held-out Stem III column
+  facet_grid(. ~ cohort, scales = "free_x", space = "free_x") +
+  labs(x = NULL, y = "Stem III LASSO predicted P(case)") +
+  pub_theme +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))   # as Panel A / figure2.R B
+
+# ============================================================================
+# ---- 4d. Panel C: Stem III-only transcript schematic -----------------------
+# Same make_event_schematic as figure2.R Panel B. tloop_col is one colour,
+# or a vector named by event_id giving each event's case-track colour.
 # ============================================================================
 make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tloop_col) {
   if (!file.exists(annot_path)) {
     cat("make_event_schematic: annotation file not found:", annot_path, "\n")
     return(ggplot() +
-             annotate("text", x = 0.5, y = 0.5, size = 3, colour = "grey40",
+             annotate("text", x = 0.5, y = 0.5, size = TXT_GEOM, colour = "grey40",
                       label = "Event annotations\nnot available") +
              theme_void())
   }
   annot <- read.csv(annot_path, stringsAsFactors = FALSE)
   tbl   <- annot[match(sel_ev_ids, annot$event_id), , drop = FALSE]
   tbl   <- tbl[!is.na(tbl$event_id), , drop = FALSE]
+  col_by_ev <- if (is.null(names(tloop_col)))
+    setNames(rep(tloop_col, nrow(tbl)), tbl$event_id) else tloop_col
+  stopifnot("Case-track colour missing for an event" = all(tbl$event_id %in% names(col_by_ev)))
   if (nrow(tbl) == 0L) {
     cat("make_event_schematic: no matching event_ids found in annotation file\n")
     return(ggplot() +
-             annotate("text", x = 0.5, y = 0.5, size = 3, colour = "grey40",
+             annotate("text", x = 0.5, y = 0.5, size = TXT_GEOM, colour = "grey40",
                       label = "No events matched") +
              theme_void())
   }
@@ -639,19 +815,19 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
   EXON_W     <- 0.30
   ALTW_MIN   <- 0.06
   ALTW_MAX   <- 0.18
-  INTRON_W   <- 0.20
+  INTRON_W   <- 0.06   # short intron stub -- just enough to show the junction
   TRACK_H    <- 0.07   # base half-height; UTR-only events use TRACK_H / 2
   TRACK_SEP  <- 0.16
   EVENT_H    <- 0.50
-  BRACK_DROP <- 0.12
+  BRACK_DROP <- 0.10   # bracket just below the coloured track
   BRACK_TICK <- 0.04
-  NAME_GAP   <- 0.05
+  NAME_GAP   <- 0.02   # gene name bottom-aligned just above the grey track
   # Column spacing. The transcript-tier column and the two NMD circles
   # (away/towards) both sit to the LEFT of the diagrams (x < 0): tier text
   # (right-aligned, needs full-word room -- "Unannotated" is the longest
   # label) first, then the NMD circle column, then the diagram itself at
   # x=0. PSI columns stay on the right, using the tighter COL_SEP spacing.
-  COL_SEP     <- 0.056   # column spacing for the right-side PSI columns
+  COL_SEP     <- 0.08    # column spacing for the right-side PSI columns (wide enough that ctrl/case % don't touch)
   DIAGRAM_GAP <- 0.05    # gap between the NMD circle column and the diagram
   TIER_GAP    <- 0.05    # gap between the tier-label column and the NMD circles
   TIER_W      <- 0.24    # width reserved for the tier label column
@@ -666,7 +842,7 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
   TIER_X      <- NMD_X - TIER_GAP              # right-aligned anchor, x < 0
   X_LIM_L     <- TIER_X - TIER_W
   MAX_X       <- EXON_W + ALTW_MAX + INTRON_W
-  PSI_CTRL_X  <- MAX_X + 0.04
+  PSI_CTRL_X  <- MAX_X + 0.05
   PSI_CASE_X  <- PSI_CTRL_X + COL_SEP
   X_LIM_R     <- PSI_CASE_X + 0.05
 
@@ -710,7 +886,7 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
     rects[[r_i]] <- data.frame(
       xmin = 0, xmax = bot_xmax,
       ymin = y_shor - track_h_i, ymax = y_shor + track_h_i,
-      fill = tloop_col, stringsAsFactors = FALSE)
+      fill = col_by_ev[[tbl$event_id[i]]], stringsAsFactors = FALSE)
 
     s_i <- s_i + 1L
     segs[[s_i]] <- data.frame(x = top_intron_x, xend = x_right,
@@ -732,9 +908,9 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
                                stringsAsFactors = FALSE)
 
     brack_tx[[i]] <- data.frame(
-      x = (bx1 + bx2) / 2, y = by - 0.04,
-      label = sprintf("%s\n%d nt", if (tbl$is_frameshift[i]) "*" else " ",
-                      tbl$alt_len_nt[i]),
+      x = (bx1 + bx2) / 2, y = by - 0.02,   # top-aligned just under the bracket
+      label = sprintf("%d nt%s", tbl$alt_len_nt[i],
+                      if (tbl$is_frameshift[i]) " *" else ""),
       stringsAsFactors = FALSE)
 
     # Gene name (italic) + CDS class suffix (non-italic) above the long track
@@ -826,33 +1002,34 @@ make_event_schematic <- function(annot_path, sel_ev_ids, psi_ctrl, psi_case, tlo
                  colour = "grey40", linewidth = 0.35, inherit.aes = FALSE) +
     geom_text(data = gene_df,
               aes(x = x, y = y, label = label),
-              colour = "black", size = 2.4, hjust = 0, fontface = "italic",
+              colour = "black", size = TXT_GEOM, hjust = 0, vjust = 0, fontface = "italic",
               inherit.aes = FALSE) +
     geom_text(data = cds_df[nchar(cds_df$label) > 0, , drop = FALSE],
               aes(x = x, y = y, label = label),
-              colour = "grey30", size = 2.4, hjust = 0, fontface = "plain",
+              colour = "grey30", size = TXT_GEOM, hjust = 0, vjust = 0, fontface = "plain",
               inherit.aes = FALSE) +
     geom_text(data = brack_df,
               aes(x = x, y = y, label = label),
-              colour = "grey30", size = 2.0, hjust = 0.5, lineheight = 0.85,
+              colour = "grey30", size = TXT_GEOM, hjust = 0.5, vjust = 1,
               inherit.aes = FALSE) +
     geom_text(data = dpsi_df,
               aes(x = x, y = y, label = label),
-              colour = "grey20", size = 2.0, hjust = 0.5, inherit.aes = FALSE) +
+              colour = "grey20", size = TXT_GEOM, hjust = 0.5, inherit.aes = FALSE) +
     geom_text(data = tier_df,
               aes(x = x, y = y, label = label),
-              colour = "grey20", size = 2.0, hjust = 1, inherit.aes = FALSE) +
+              colour = "grey20", size = TXT_GEOM, hjust = 1, inherit.aes = FALSE) +
     geom_point(data = circ_df,
                aes(x = x, y = y, fill = fill),
                shape = 21, size = CIRC_SZ, colour = "grey40", stroke = 0.5,
                inherit.aes = FALSE) +
     geom_text(data = hdr_df,
               aes(x = x, y = y, label = label),
-              colour = "grey20", size = 2.4, hjust = 0, angle = 90, fontface = "bold",
+              colour = "grey20", size = TXT_GEOM, hjust = 0, angle = 90, fontface = "bold",
               inherit.aes = FALSE) +
     scale_x_continuous(limits = c(X_LIM_L, X_LIM_R), expand = c(0, 0)) +
     scale_y_continuous(limits = c(y_range_bot, y_range_top), expand = c(0, 0)) +
-    theme_void(base_size = 9) +
+    coord_cartesian(clip = "off") +   # rotated column headers may run past the panel edge
+    theme_void(base_size = TXT_PT) +
     theme(plot.margin = margin(0, 0, 0, 0))
 }
 
@@ -884,14 +1061,22 @@ compute_carrier_psi_s3 <- function(psi_mat, sample_ids, ev_ids) {
 stem3_gel_ids <- stem3_pc_s3$sample_id[stem3_pc_s3$cohort == "GEL"]
 cat(sprintf("Panel B PSI: GEL Stem III n=%d\n", length(stem3_gel_ids)))
 
-s3_psi_ctrl_gel <- compute_carrier_psi_s3(gel_s3$psi, gel_ctrl_ids_s3,   s3only_ev_ordered_s3)
-s3_psi_case_gel <- compute_carrier_psi_s3(gel_s3$psi, stem3_gel_ids,     s3only_ev_ordered_s3)
+# Schematic shows every Stem III signature event, highest |beta| first.
+# Events shared with the insT signature get the T-loop colour on the case
+# track (as in figure2.R Panel C); Stem III-only events get PAL_STEMIII.
+s3_beta_all_s3   <- unname(stemIII_loo_s3$fit_at_1se$beta[stemIII_sel_ev_s3])
+s3_all_ev_ordered_s3 <- stemIII_sel_ev_s3[order(abs(s3_beta_all_s3), decreasing = TRUE)]
+s3_case_col_s3   <- setNames(ifelse(s3_all_ev_ordered_s3 %in% insT_gel_ev_s3, PAL_TLOOP, PAL_STEMIII),
+                             s3_all_ev_ordered_s3)
+
+s3_psi_ctrl_gel <- compute_carrier_psi_s3(gel_s3$psi, gel_ctrl_ids_s3,   s3_all_ev_ordered_s3)
+s3_psi_case_gel <- compute_carrier_psi_s3(gel_s3$psi, stem3_gel_ids,     s3_all_ev_ordered_s3)
 
 fig_s3_panelB <- tryCatch(
-  make_event_schematic(ANNOT_PATH, s3only_ev_ordered_s3,
+  make_event_schematic(ANNOT_PATH, s3_all_ev_ordered_s3,
                        psi_ctrl  = s3_psi_ctrl_gel,
                        psi_case  = s3_psi_case_gel,
-                       tloop_col = PAL_STEMIII),
+                       tloop_col = s3_case_col_s3),
   error = function(e) {
     cat("Panel B schematic error:", conditionMessage(e), "\n")
     patchwork::plot_spacer()
@@ -980,15 +1165,28 @@ tryCatch({
     row.names = all_gene_lab,
     stringsAsFactors = FALSE)
 
-  # Apply fixed row order: T-loop, Shared, Stem III
-  site_group_order <- order(match(site_sig_vals, c("T-loop", "Shared", "Stem III")))
-  # Reverse row order within the "Shared" group only (cosmetic display
-  # choice; identified by group membership, not by gene name, since
-  # LASSO-selected gene identifiers are GEL protected and never hardcoded).
-  shared_pos_hm <- which(site_sig_vals[site_group_order] == "Shared")
-  site_group_order[shared_pos_hm] <- rev(site_group_order[shared_pos_hm])
+  # |LASSO weight| per row in each signature (NA where the event is not in
+  # that signature); drawn as bars beside the Signature strip.
+  beta_insT_hm <- unname(insT_loo_s3$fit_at_1se$beta[insT_gel_ev_s3])
+  beta_s3_hm   <- unname(stemIII_loo_s3$fit_at_1se$beta[stemIII_sel_ev_s3])
+  names(beta_s3_hm) <- stemIII_sel_ev_s3
+  w_insT_row <- c(abs(beta_insT_hm), rep(NA_real_, K_s3_only))
+  w_s3_row   <- c(ifelse(insT_gel_ev_s3 %in% shared_ev_s3,
+                         abs(beta_s3_hm[insT_gel_ev_s3]), NA_real_),
+                  abs(beta_s3_hm[s3_only_gel_ev]))
+  stopifnot(length(w_insT_row) == length(site_sig_vals),
+            length(w_s3_row)   == length(site_sig_vals),
+            all(!is.na(w_insT_row) | !is.na(w_s3_row)))
+
+  # Row order: T-loop, Shared, Stem III; within each group by descending
+  # |LASSO weight| (larger of the two weights for shared events), as in
+  # panels A and C.
+  w_row_max <- pmax(w_insT_row, w_s3_row, na.rm = TRUE)
+  site_group_order <- order(match(site_sig_vals, c("T-loop", "Shared", "Stem III")), -w_row_max)
   orient_plot <- orient_plot[site_group_order, , drop = FALSE]
   ann_site    <- ann_site[site_group_order, , drop = FALSE]
+  w_insT_row  <- w_insT_row[site_group_order]
+  w_s3_row    <- w_s3_row[site_group_order]
 
   # HGVS lookup from stable CSV sources (loaded at top of script)
   case_ids_hm <- colnames(orient_plot)
@@ -1092,8 +1290,8 @@ tryCatch({
     color                = colors_v,
     breaks               = breaks_v,
     border_color         = NA,
-    fontsize             = 8,
-    fontsize_row         = 7,
+    fontsize             = TXT_PT,
+    fontsize_row         = TXT_PT,
     legend               = TRUE,
     annotation_legend    = TRUE,
     silent               = TRUE)
@@ -1110,6 +1308,7 @@ tryCatch({
   # (reimplemented here from pheatmap:::find_coordinates, pheatmap 1.0.13,
   # rather than depending on an unexported internal) so every leaf lines up
   # exactly with its heatmap column, gaps included.
+  DENDRO_HT_BIGPTS <- 12   # height of the overlaid column trees
   n_total_hm    <- ncol(orient_plot)
   cell_size_hm  <- (1 / n_total_hm) * (unit(1, "npc") - length(gaps_col_pos) * unit(4, "bigpts"))
   gaps2_of_hm   <- function(idx) sum(gaps_col_pos < idx)
@@ -1165,43 +1364,172 @@ tryCatch({
       gp = grid::gpar(lwd = 0.6, col = "grey20"))
     ann_col_pos_hm <- gt$layout[gt$layout$name == "col_annotation", ]
     stopifnot(nrow(ann_col_pos_hm) == 1L)
-    gt <- gtable::gtable_add_rows(gt, unit(24, "bigpts"), pos = ann_col_pos_hm$t - 1L)
+    gt <- gtable::gtable_add_rows(gt, unit(DENDRO_HT_BIGPTS, "bigpts"), pos = ann_col_pos_hm$t - 1L)
     gt <- gtable::gtable_add_grob(gt, tree_grob_hm,
       t = ann_col_pos_hm$t, l = ann_col_pos_hm$l, r = ann_col_pos_hm$r,
       name = "col_tree_overlay")
   }
 
-  # Make the "Signature" row-annotation label horizontal and left-aligned.
-  # pheatmap nests text grobs inside gTrees; walk recursively to find and fix.
-  fix_rot_label <- function(g, target) {
-    if (inherits(g, "text") && isTRUE(any(as.character(g$label) == target))) {
-      g$rot   <- 0
-      g$hjust <- 0
-      g$vjust <- 0.5
-      g$x     <- unit(0, "npc")
-    } else if (!is.null(g$children)) {
-      g$children <- do.call(grid::gList, lapply(g$children, fix_rot_label, target))
-    }
-    g
-  }
-  gt$grobs <- lapply(gt$grobs, fix_rot_label, "Signature")
+  # ---- Block headers above the trees ------------------------------------
+  # "T-loop" / "Stem III" / "unassigned" centred over each column block, in
+  # a row added above the dendrogram row.
+  block_n_hm   <- c(`T-loop` = length(tloop_ord), `Stem III` = length(stem3_ord),
+                    unassigned = length(other_ord))
+  block_off_hm <- cumsum(c(0L, head(block_n_hm, -1L)))
+  hdr_keep_hm  <- block_n_hm > 0L
+  block_hdr_hm <- grid::textGrob(
+    names(block_n_hm)[hdr_keep_hm],
+    x = do.call(grid::unit.c, Map(function(off, n)
+          0.5 * (col_center_hm(off + 1L) + col_center_hm(off + n)),
+          block_off_hm[hdr_keep_hm], block_n_hm[hdr_keep_hm])),
+    y = unit(0.5, "npc"),
+    gp = grid::gpar(fontsize = TXT_PT))   # plain, like the T-loop / Shared / Stem III row labels
+  top_ref_hm <- gt$layout[gt$layout$name %in% c("col_tree_overlay", "col_annotation"), ]
+  top_ref_hm <- top_ref_hm[which.min(top_ref_hm$t), ]
+  gt <- gtable::gtable_add_rows(gt, unit(TXT_PT * 1.6, "bigpts"), pos = top_ref_hm$t - 1L)
+  gt <- gtable::gtable_add_grob(gt, block_hdr_hm, t = top_ref_hm$t,
+    l = top_ref_hm$l, r = top_ref_hm$r, clip = "off", name = "block_headers")
 
+  # ---- Annotation legend without the Signature key -----------------------
+  # pheatmap can't drop one annotation's legend, so take the annotation
+  # legend from a second (silent) call without the row annotation: it holds
+  # Genotype / Region / Tissue only. The Signature bar is labelled directly
+  # (below), and the colour scale moves to a horizontal bar under the heatmap,
+  # so the legend column no longer has to fit everything.
+  ph_leg <- pheatmap::pheatmap(
+    orient_plot, cluster_rows = FALSE, cluster_cols = FALSE,
+    annotation_col = ann_row_hm,
+    annotation_colors = ann_colors_hm[names(ann_colors_hm) != "Signature"],
+    color = colors_v, breaks = breaks_v, fontsize = TXT_PT,
+    border_color = NA,   # no outlines on the legend keys
+    legend = FALSE, annotation_legend = TRUE, silent = TRUE)
+  ann_leg2 <- ph_leg$gtable$grobs[[which(ph_leg$gtable$layout$name == "annotation_legend")]]
   ann_idx <- which(gt$layout$name == "annotation_legend")
   leg_idx <- which(gt$layout$name == "legend")
   stopifnot(length(ann_idx) == 1L, length(leg_idx) == 1L)
-  legend_title_hm <- grid::textGrob(
-    "dir x (logit-PSI\n- mu_ctrl) / max",
-    x = 0, hjust = 0,
-    gp = grid::gpar(fontsize = 9, fontface = "bold"))
-  stacked_legend_hm <- gridExtra::arrangeGrob(
-    gt$grobs[[ann_idx]], legend_title_hm, gt$grobs[[leg_idx]], grid::nullGrob(),
-    ncol = 1L, heights = grid::unit(c(4, 0.8, 1.6, 3), "null"))
-  gt$grobs[[ann_idx]] <- stacked_legend_hm
+  gt$grobs[[ann_idx]] <- ann_leg2
   gt$grobs[[leg_idx]] <- grid::nullGrob()
+  gt$widths[gt$layout$l[leg_idx]] <- unit(0, "mm")
 
-  # Wrap for patchwork embedding; negative bottom margin clips pheatmap's excess space
+  # ---- Horizontal colour bar under the heatmap ---------------------------
+  # Title right-aligned just left of centre, bar to its right; +1 (red) on
+  # the left, -1 (blue) on the right.
+  # The "Signature" row-annotation name row under the heatmap is emptied;
+  # the colour bar takes its place.
+  rn_pos_hm  <- gt$layout[gt$layout$name == "row_annotation_names", ]
+  mat_pos_hm <- gt$layout[gt$layout$name == "matrix", ]
+  stopifnot(nrow(rn_pos_hm) == 1L, nrow(mat_pos_hm) == 1L)
+  gt$grobs[[which(gt$layout$name == "row_annotation_names")]] <- grid::nullGrob()
+  gt$heights[rn_pos_hm$t]  <- unit(0, "bigpts")
+  gt$heights[mat_pos_hm$t] <- unit(1, "null")
+  BAR_W_MM <- 25; BAR_H_MM <- 2.5
+  bar_x0   <- unit(0.5, "npc") + unit(2, "mm")
+  colour_bar_hm <- grid::gTree(children = grid::gList(
+    grid::textGrob("dir x (logit-PSI - mu_ctrl) / max",
+                   x = unit(0.5, "npc") - unit(2, "mm"), y = unit(1, "npc") - unit(BAR_H_MM / 2 + 1, "mm"),
+                   hjust = 1, gp = grid::gpar(fontsize = TXT_PT, fontface = "bold")),
+    grid::rasterGrob(matrix(rev(colors_v), nrow = 1L),
+                     x = bar_x0, y = unit(1, "npc") - unit(1, "mm"),
+                     width = unit(BAR_W_MM, "mm"), height = unit(BAR_H_MM, "mm"),
+                     just = c("left", "top"), interpolate = TRUE),
+    grid::textGrob(c("1", "0", "-1"),
+                   x = bar_x0 + unit(c(0, BAR_W_MM / 2, BAR_W_MM), "mm"),
+                   y = unit(1, "npc") - unit(BAR_H_MM + 1.5, "mm"),
+                   vjust = 1, gp = grid::gpar(fontsize = TXT_PT))))
+  gt <- gtable::gtable_add_rows(gt, unit(9, "mm"), pos = -1L)
+  gt <- gtable::gtable_add_grob(gt, colour_bar_hm, t = nrow(gt),
+    l = mat_pos_hm$l, r = mat_pos_hm$r, clip = "off", name = "colour_bar")
+
+  # ---- Direct labels on the Signature bar --------------------------------
+  # Rotated group names drawn just left of the row-annotation bar, in the
+  # bar's own cell (clip off), centred on each group's rows (rows are in
+  # fixed T-loop / Shared / Stem III order). A column added at the far left
+  # edge makes room for them without depending on pheatmap's column order.
+  ra_pos_hm  <- gt$layout[gt$layout$name == "row_annotation", ]
+  stopifnot(nrow(ra_pos_hm) == 1L)
+
+  # ---- Weight bars left of the Signature strip ---------------------------
+  # One bar per row = |LASSO weight| (common scale across both signatures),
+  # right-aligned against the strip. Shared rows get two half-height bars:
+  # insT weight (T-loop colour, top) and Stem III weight (Stem III colour).
+  WBAR_W_MM <- 8
+  n_rows_hm <- length(w_insT_row)
+  w_max_hm  <- max(c(w_insT_row, w_s3_row), na.rm = TRUE)
+  row_top   <- 1 - (seq_len(n_rows_hm) - 1L) / n_rows_hm
+  row_h     <- 1 / n_rows_hm
+  bar_df_hm <- do.call(rbind, lapply(seq_len(n_rows_hm), function(i) {
+    both <- !is.na(w_insT_row[i]) && !is.na(w_s3_row[i])
+    w    <- c(w_insT_row[i], w_s3_row[i])
+    col  <- c(PAL_TLOOP, PAL_STEMIII)
+    keep <- !is.na(w)
+    h    <- if (both) row_h * 0.4 else row_h * 0.7
+    yc   <- if (both) row_top[i] - row_h * c(0.28, 0.72) else rep(row_top[i] - row_h / 2, 2)
+    data.frame(w = w[keep], col = col[keep], y = yc[keep], h = h)
+  }))
+  wbar_grob_hm <- grid::rectGrob(
+    x = unit(1, "npc") - unit(0.6, "mm"),
+    y = unit(bar_df_hm$y, "npc"),
+    width  = unit(bar_df_hm$w / w_max_hm * (WBAR_W_MM - 1), "mm"),
+    height = unit(bar_df_hm$h, "npc"),
+    just = c("right", "centre"),
+    gp = grid::gpar(fill = bar_df_hm$col, col = NA))
+  # Axis under the bars: 0 at the strip, increasing to the left
+  wbar_len_mm <- function(v) v / w_max_hm * (WBAR_W_MM - 1)
+  w_ticks_hm  <- pretty(c(0, w_max_hm), n = 2L)
+  w_ticks_hm  <- w_ticks_hm[w_ticks_hm <= w_max_hm]
+  w_tick_x    <- unit(1, "npc") - unit(0.6, "mm") - unit(wbar_len_mm(w_ticks_hm), "mm")
+  wbar_axis_hm <- grid::gTree(children = grid::gList(
+    grid::segmentsGrob(x0 = unit(1, "npc") - unit(0.6 + wbar_len_mm(max(w_ticks_hm)), "mm"),
+                       x1 = unit(1, "npc") - unit(0.6, "mm"),
+                       y0 = unit(0, "npc") - unit(0.8, "mm"), y1 = unit(0, "npc") - unit(0.8, "mm"),
+                       gp = grid::gpar(lwd = 0.5, col = "grey20")),
+    grid::segmentsGrob(x0 = w_tick_x, x1 = w_tick_x,
+                       y0 = unit(0, "npc") - unit(0.8, "mm"), y1 = unit(0, "npc") - unit(1.6, "mm"),
+                       gp = grid::gpar(lwd = 0.5, col = "grey20")),
+    grid::textGrob(format(w_ticks_hm), x = w_tick_x, y = unit(0, "npc") - unit(2.1, "mm"),
+                   vjust = 1, gp = grid::gpar(fontsize = TXT_PT)),
+    grid::textGrob("Weight", x = unit(1, "npc") - unit(0.6 + wbar_len_mm(max(w_ticks_hm)) / 2, "mm"),
+                   y = unit(0, "npc") - unit(2.1, "mm") - unit(TXT_PT * 1.3, "bigpts"),
+                   vjust = 1, gp = grid::gpar(fontsize = TXT_PT))))
+
+  gt <- gtable::gtable_add_cols(gt, unit(WBAR_W_MM, "mm"), pos = ra_pos_hm$l - 1L)
+  gt <- gtable::gtable_add_grob(gt, wbar_grob_hm, t = ra_pos_hm$t, l = ra_pos_hm$l,
+    clip = "off", name = "weight_bars")
+  gt <- gtable::gtable_add_grob(gt, wbar_axis_hm, t = ra_pos_hm$t, l = ra_pos_hm$l,
+    clip = "off", name = "weight_axis")
+  wb_pos_hm <- gt$layout[gt$layout$name == "weight_bars", ]
+
+  sig_rows   <- as.character(ann_site$Signature)
+  sig_runs   <- rle(sig_rows)
+  run_end    <- cumsum(sig_runs$lengths)
+  run_mid    <- (run_end - sig_runs$lengths / 2) / length(sig_rows)
+  sig_lab_hm <- grid::textGrob(sig_runs$values,
+                               x = unit(0, "npc") - unit(TXT_PT * 0.8, "bigpts"),
+                               y = unit(1 - run_mid, "npc"), rot = 90,
+                               gp = grid::gpar(fontsize = TXT_PT))
+  gt <- gtable::gtable_add_grob(gt, sig_lab_hm, t = wb_pos_hm$t, l = wb_pos_hm$l,
+    clip = "off", name = "signature_labels")
+  gt <- gtable::gtable_add_cols(gt, unit(TXT_PT * 1.6, "bigpts"), pos = 0L)
+
+  # ---- Axis titles: "Signature" (rows, rotated, far left) and "Sample"
+  # (columns, centred above the block headers) ------------------------------
+  gt <- gtable::gtable_add_cols(gt, unit(TXT_PT * 1.8, "bigpts"), pos = 0L)
+  mat_pos_hm <- gt$layout[gt$layout$name == "matrix", ]
+  gt <- gtable::gtable_add_grob(gt,
+    grid::textGrob("Signature", rot = 90, gp = grid::gpar(fontsize = TXT_PT, fontface = "bold")),
+    t = mat_pos_hm$t, l = 1L, clip = "off", name = "row_title")
+  # Directly above the block headers (pheatmap's empty title row stays above)
+  hdr_t_hm <- gt$layout$t[gt$layout$name == "block_headers"]
+  gt <- gtable::gtable_add_rows(gt, unit(TXT_PT * 1.6, "bigpts"), pos = hdr_t_hm - 1L)
+  mat_pos_hm <- gt$layout[gt$layout$name == "matrix", ]
+  gt <- gtable::gtable_add_grob(gt,
+    grid::textGrob("Sample", gp = grid::gpar(fontsize = TXT_PT, fontface = "bold")),
+    t = hdr_t_hm, l = mat_pos_hm$l, r = mat_pos_hm$r, clip = "off", name = "col_title")
+
+  # Wrap for patchwork embedding (the bottom whitespace is removed above by
+  # resizing the annotation-name row, not by a negative margin)
   fig_s3_panelD <- patchwork::wrap_elements(full = gt) +
-    theme(plot.margin = margin(0, 0, -8, 0, "mm"))
+    theme(plot.margin = margin(0, 0, 0, 0, "mm"))
   cat("Panel D: heatmap built successfully\n")
 }, error = function(e) {
   cat("Panel D heatmap error:", conditionMessage(e), "\n")
@@ -1209,25 +1537,30 @@ tryCatch({
 })
 
 # ---- 10. Combine into Figure 3 PDF -----------------------------------------
-# Layout (4 panels):
-#   Row 1: A (Stem III LASSO coef bar) | B (Stem III-only event annotation table)
-#   Row 2: C (Stem III LASSO P(case) by variant group, incl. unmatched controls) -- full width
-#   Row 3: D (insT + stemIII heatmap)                                            -- full width
+# Layout (5 panels):
+#   Row 1: A (Stem III LASSO coef bar) | B (P(case), train vs holdout) -- as figure2.R row 1
+#   Row 2: C (Stem III-only event annotation table) | D (P(case) by variant group)
+#   Row 3: E (insT + stemIII heatmap)                                            -- full width
 mm_to_in <- function(mm) mm / 25.4
 
 # fig_s3_panelB is theme_void() with no y-axis; wrap_elements() stops
 # patchwork reserving left-margin space to align it with axis-bearing
 # fig_s3_A1 in the same row (mirrors figure2.R Panel C's fix).
-row1_s3 <- (fig_s3_A1 + labs(tag = "A")) |
-           (patchwork::wrap_elements(full = fig_s3_panelB) + labs(tag = "B"))
-row1_s3 <- row1_s3 + plot_layout(widths = c(0.25, 0.75))
-row2_s3 <- fig_s3_A2 + labs(tag = "C")
-panelD_w <- fig_s3_panelD + labs(tag = "D")
+TOP_ROW_WIDTHS <- c(1.3, 3)   # panel A : panel B, shared with figure2.R
+row1_s3 <- (fig_s3_A1 + labs(tag = "A")) | (fig_s3_B_prob + labs(tag = "B"))
+row1_s3 <- row1_s3 + plot_layout(widths = TOP_ROW_WIDTHS)
+row2_s3 <- (patchwork::wrap_elements(full = fig_s3_panelB) + labs(tag = "C")) |
+           (fig_s3_A2 + labs(tag = "D"))
+row2_s3 <- row2_s3 + plot_layout(widths = c(0.85, 1.15))
+panelE_w <- fig_s3_panelD + labs(tag = "E")
 
-fig_s3_combined <- row1_s3 / row2_s3 / panelD_w +
-  plot_layout(heights = c(0.35, 0.45, 1.1))
+# Row heights in mm (sum = page height). Top row A|B matches figure2.R's
+# exactly (TOP_ROW_MM, TOP_ROW_WIDTHS) so the two figures line up.
+TOP_ROW_MM <- 35
+fig_s3_combined <- row1_s3 / row2_s3 / panelE_w +
+  plot_layout(heights = c(TOP_ROW_MM, 65, 125))
 
-pdf(OUT_FIG_3, width = mm_to_in(170), height = mm_to_in(210))
+pdf(OUT_FIG_3, width = mm_to_in(170), height = mm_to_in(225))
 print(fig_s3_combined & theme(plot.tag = element_text(size = 14, face = "bold"),
                               plot.tag.position = "topleft"))
 dev.off()
@@ -1240,10 +1573,10 @@ summary_out <- list(
   K_s3_only = sum(s3only_mask_s3),
   K_insT    = K_insT_s3,
   # Panel A: group sample counts
-  panel_a_n_ctrl          = length(c(gel_ctrl_ids_s3, nava_ctrl_ids_s3)),
+  panel_a_n_ctrl          = length(ctrl_prob_s3),
   panel_a_n_insT_tloop    = nrow(inst_tloop_s3),
   panel_a_n_noninsT_tloop = nrow(noninst_tloop_s3),
-  panel_a_n_stem3         = nrow(stem3_pc_s3),
+  panel_a_n_stem3         = nrow(stem3_ho_s3),
   panel_a_n_del72         = nrow(del_pc_s3),
   panel_a_n_biallelic     = length(biallelic_in_pool_s3),
   # Panel D: case counts by region in heatmap

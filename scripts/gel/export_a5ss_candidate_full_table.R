@@ -1,13 +1,25 @@
 #!/usr/bin/env Rscript
 # =============================================================================
 # export_a5ss_candidate_full_table.R
-# Build one master table with every A5SS event significant in both cohorts
-# (FDR<0.05 in both GEL whole-blood and Nava lymphocyte rMATS -- the ~105-
-# event shared pool). NOT restricted to direction-concordant events -- a
-# `concordant` column flags agreement so discordant events stay visible
-# rather than being silently dropped. NOT the 483-event candidate pool that
-# feeds the LASSO models (that pool additionally applies a depth filter and
-# is built by combine_rmats_batches_cand_pool.R). One row per event.
+# Build one table per signature pool with every A5SS event significant in
+# both cohorts (FDR<0.05 in both GEL whole-blood and Nava lymphocyte rMATS)
+# in that pool's rMATS runs:
+#   insT    - insT training cases vs training controls (gel_train, nava_train)
+#   stemIII - stem-III training carriers vs training controls: all GEL
+#             carriers, Nava minus 1 held-out carrier; the 6 insT held-out
+#             controls (3 per cohort) excluded
+#             (gel_stemIII_train, nava_stemIII_train)
+#   all     - every case vs every control in each cohort (gel_all, nava_all):
+#             the all-sample shared pool of 105 A5SS events, used only for the
+#             comparison with published RNU4-2 event lists
+#             (scripts/compare_105_vs_chen_and_nava.R). No signature is fitted
+#             on this pool.
+# (runs from strict_featsel_prepare.R + strict_featsel_rmats_stat.sh).
+# Direction/concordance use the same samples as the pool's LASSO, so every
+# signature event appears with its LASSO direction. NOT restricted to
+# direction-concordant events -- a `concordant` column flags agreement so
+# discordant events stay visible rather than being silently dropped. One
+# row per event.
 #
 # Simplified column set: identity (event_id, gene, chr, strand, EventType),
 # competing 5'SS coordinates + donor distance, direction/concordance,
@@ -41,16 +53,19 @@
 #
 # Inputs:
 #   outputs/psi_matrix.rds             (GEL blood PSI/IJC/SJC + events + samples)
-#   outputs/nava_psi_matrix.rds        (Nava lymphocyte, same schema + PValue)
-#   data/rmats/A5SS.MATS.JC.txt        (GEL PValue + ENSG + strand lookup)
-#   outputs/loo_results_insT_lasso.rds     (insT/"T-loop" signature membership)
-#   outputs/loo_results_stemIII_lasso.rds  (Stem III signature membership)
+#   outputs/nava_psi_matrix.rds        (Nava lymphocyte, same schema)
+#   data/rmats/A5SS.MATS.JC.txt        (ENSG lookup)
+#   outputs/strict_featsel/rmats_stat/{gel,nava}_train, gel_stemIII_train, nava_stemIII_train/A5SS.MATS.JC.txt
+#                                      (pool FDR + PValue)
+#   data/split_strict_featsel.csv      (insT training samples)
+#   outputs/strict_featsel/loo_results_insT_lasso_strict.rds     (insT signature membership)
+#   outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds  (Stem III signature membership)
 #   data/sample_genotype.csv           (GEL case HGVS)
 #   outputs/nava_severity_labels.csv   (Nava case HGVS)
 #   rmats_inputs/gencode.v49.annotation.gtf (GTF_PATH env)
 #   data/panelapp/panelappAus_ID_green_ensg_grch38.txt
 #
-# Output: outputs/a5ss_candidate_full_table.csv (one row per candidate event)
+# Output: outputs/strict_featsel/a5ss_candidate_table_{insT,stemIII,all}.csv
 #
 # GTF caches (built on first run):
 #   outputs/gtf_cache_tx_meta.rds, outputs/gtf_cache_cds.rds, outputs/gtf_cache_exons.rds
@@ -59,8 +74,9 @@
 # stats (dPSI, FDR, P-values, PSI in T-loop carriers) are GEL-protected
 # patient-derived data. RE-internal only -- do not airlock without review.
 #
-# Run: pixi run Rscript scripts/gel/export_a5ss_candidate_full_table.R
-#   or Rscript scripts/gel/export_a5ss_candidate_full_table.R
+# Run: pixi run Rscript scripts/gel/export_a5ss_candidate_full_table.R insT
+#      pixi run Rscript scripts/gel/export_a5ss_candidate_full_table.R stemIII
+#      pixi run Rscript scripts/gel/export_a5ss_candidate_full_table.R all
 # =============================================================================
 
 # ---- 0. libpath (pixi-aware) ------------------------------------------------
@@ -88,8 +104,19 @@ NAVA_PSI_PATH    <- Sys.getenv("NAVA_PSI",        "outputs/nava_psi_matrix.rds")
 RMATS_DIR        <- Sys.getenv("GEL_RMATS_DIR",   "data/rmats")
 GTF_PATH         <- Sys.getenv("GTF_PATH",        "rmats_inputs/gencode.v49.annotation.gtf")
 PANEL_PATH       <- Sys.getenv("PANEL_NDD",       "data/panelapp/panelappAus_ID_green_ensg_grch38.txt")
-INST_LOO_PATH    <- Sys.getenv("INST_LOO_RDS",    "outputs/loo_results_insT_lasso.rds")
-STEMIII_LOO_PATH <- Sys.getenv("STEMIII_LOO_RDS", "outputs/loo_results_stemIII_lasso.rds")
+INST_LOO_PATH    <- "outputs/strict_featsel/loo_results_insT_lasso_strict.rds"
+STEMIII_LOO_PATH <- "outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds"
+STAT_DIR         <- "outputs/strict_featsel/rmats_stat"
+SPLIT_FILE       <- "data/split_strict_featsel.csv"
+INST_HGVS        <- "n.64_65insT"
+
+POOL <- commandArgs(trailingOnly = TRUE)[1]
+if (is.na(POOL) || !POOL %in% c("insT", "stemIII", "all"))
+  stop("Usage: Rscript export_a5ss_candidate_full_table.R <insT|stemIII|all>")
+POOL_RUNS <- switch(POOL,
+  insT    = c(gel = "gel_train",   nava = "nava_train"),
+  stemIII = c(gel = "gel_stemIII_train", nava = "nava_stemIII_train"),
+  all     = c(gel = "gel_all",     nava = "nava_all"))
 GENO_FILE        <- Sys.getenv("GENO_CSV",        "data/sample_genotype.csv")
 NAVA_SEV_FILE    <- Sys.getenv("NAVA_SEV",        "outputs/nava_severity_labels.csv")
 
@@ -97,7 +124,7 @@ META_CACHE <- "outputs/gtf_cache_tx_meta.rds"
 CDS_CACHE  <- "outputs/gtf_cache_cds.rds"
 EXON_CACHE <- "outputs/gtf_cache_exons.rds"
 
-OUT_CSV <- Sys.getenv("OUT_CSV", "outputs/a5ss_candidate_full_table.csv")
+OUT_CSV <- file.path("outputs/strict_featsel", paste0("a5ss_candidate_table_", POOL, ".csv"))
 
 EVENT_TYPE  <- "A5SS"
 FDR_THRESH  <- 0.05
@@ -110,13 +137,18 @@ stopifnot(
   "rMATS A5SS file not found"   = file.exists(file.path(RMATS_DIR, "A5SS.MATS.JC.txt")),
   "GTF not found"               = file.exists(GTF_PATH),
   "insT LOO RDS not found"      = file.exists(INST_LOO_PATH),
-  "stemIII LOO RDS not found"   = file.exists(STEMIII_LOO_PATH)
+  "stemIII LOO RDS not found"   = file.exists(STEMIII_LOO_PATH),
+  "Pool rMATS stat output not found" =
+    all(file.exists(file.path(STAT_DIR, POOL_RUNS, "A5SS.MATS.JC.txt"))),
+  "Strict split not found"      = file.exists(SPLIT_FILE)
 )
-dir.create("outputs", showWarnings = FALSE)
+dir.create("outputs/strict_featsel", showWarnings = FALSE, recursive = TRUE)
+cat("Pool:", POOL, "(rMATS runs:", paste(POOL_RUNS, collapse = ", "), ")\n")
 
 # =============================================================================
-# 2. Reconstruct the full shared (sig-in-both) A5SS pool -- concordant AND
-#    discordant events kept, flagged via `concordant`.
+# 2. Reconstruct the pool's shared (sig-in-both) A5SS events -- concordant
+#    AND discordant events kept, flagged via `concordant`. FDR/PValue are
+#    replaced by the pool's rMATS run (event_id built as build_psi_matrix.R).
 # =============================================================================
 cat("Loading PSI matrix event metadata...\n")
 gel  <- readRDS(GEL_PSI_PATH)
@@ -125,9 +157,30 @@ nava <- readRDS(NAVA_PSI_PATH)
 stopifnot(
   all(c("event_id","EventType","coord_nostrand","FDR","IncLevelDiff","GeneSymbol",
         "chr","strand") %in% names(gel$events)),
-  all(c("event_id","EventType","coord_nostrand","FDR","IncLevelDiff","PValue") %in%
+  all(c("event_id","EventType","coord_nostrand","FDR","IncLevelDiff") %in%
         names(nava$events))
 )
+
+read_pool_stat <- function(run) {
+  df <- read.delim(file.path(STAT_DIR, run, "A5SS.MATS.JC.txt"), stringsAsFactors = FALSE)
+  coord_key      <- do.call(paste, c(df[, 4:11], sep = ":"))
+  coord_nostrand <- sub("^([^:]+):[^:]+:", "\\1:", coord_key)
+  ev   <- paste(EVENT_TYPE, df[[3]], coord_nostrand, sep = ":")
+  keep <- !duplicated(ev)
+  data.frame(event_id = ev[keep],
+             FDR      = suppressWarnings(as.numeric(df$FDR[keep])),
+             PValue   = suppressWarnings(as.numeric(df$PValue[keep])),
+             stringsAsFactors = FALSE)
+}
+with_pool_stat <- function(events, run) {
+  st <- read_pool_stat(run)
+  m  <- match(events$event_id, st$event_id)
+  events$FDR    <- st$FDR[m]
+  events$PValue <- st$PValue[m]
+  events
+}
+gel$events  <- with_pool_stat(gel$events,  POOL_RUNS[["gel"]])
+nava$events <- with_pool_stat(nava$events, POOL_RUNS[["nava"]])
 
 gel_sig  <- gel$events[ !is.na(gel$events$FDR)  & gel$events$FDR  < FDR_THRESH &
                          gel$events$EventType == EVENT_TYPE, ]
@@ -138,14 +191,33 @@ both_keys <- intersect(gel_sig$coord_nostrand, nava_sig$coord_nostrand)
 gel_m  <- gel_sig[ match(both_keys, gel_sig$coord_nostrand),  ]
 nava_m <- nava_sig[match(both_keys, nava_sig$coord_nostrand), ]
 
-# Concordance uses bb-logit dlogit-PSI (all cases vs all controls, per
-# cohort) -- matches figure1.R panel D / figure_s3.R and the LOO scripts.
-# Site direction is sign(dlogit_GEL), on the same metric as the LASSO
-# feature -- not rMATS's raw IncLevelDifference.
-gel_case_all  <- gel$samples$sample_id[ gel$samples$group  == "Case"]
-gel_ctrl_all  <- gel$samples$sample_id[ gel$samples$group  == "Control"]
-nava_case_all <- nava$samples$sample_id[nava$samples$group == "Case"]
-nava_ctrl_all <- nava$samples$sample_id[nava$samples$group == "Control"]
+# Concordance uses bb-logit dlogit-PSI on the pool's samples, as its LASSO
+# script: training cases vs training controls (held-out samples excluded);
+# for the all-sample pool, every case vs every control. Site direction is
+# sign(dlogit_GEL), on the same metric as the LASSO feature -- not rMATS's raw
+# IncLevelDifference.
+if (POOL == "all") {
+  gel_ids  <- rownames(gel$ijc)
+  nava_ids <- rownames(nava$ijc)
+  gel_case_all  <- gel_ids[startsWith(gel_ids,   "gel:case:")]
+  gel_ctrl_all  <- gel_ids[startsWith(gel_ids,   "gel:control:")]
+  nava_case_all <- nava_ids[startsWith(nava_ids, "nava:case:")]
+  nava_ctrl_all <- nava_ids[startsWith(nava_ids, "nava:control:")]
+  stopifnot("Unexpected sample counts in the PSI matrices" =
+              length(gel_case_all) == 11L && length(gel_ctrl_all) == 33L &&
+              length(nava_case_all) == 19L && length(nava_ctrl_all) == 21L)
+} else {
+  pool_loo <- readRDS(if (POOL == "insT") INST_LOO_PATH else STEMIII_LOO_PATH)
+  pool_ids <- pool_loo$sample_ids_train
+  pool_y   <- setNames(pool_loo$y_train, pool_ids)
+  gel_case_all  <- pool_ids[startsWith(pool_ids, "gel:")  & pool_y == 1L]
+  gel_ctrl_all  <- pool_ids[startsWith(pool_ids, "gel:")  & pool_y == 0L]
+  nava_case_all <- pool_ids[startsWith(pool_ids, "nava:") & pool_y == 1L]
+  nava_ctrl_all <- pool_ids[startsWith(pool_ids, "nava:") & pool_y == 0L]
+}
+cat(sprintf("Direction samples: GEL %d cases vs %d controls | Nava %d vs %d\n",
+            length(gel_case_all), length(gel_ctrl_all),
+            length(nava_case_all), length(nava_ctrl_all)))
 
 bb_logit_ecc <- function(ijc, sjc) {
   p <- (ijc + 0.5) / (ijc + sjc + 1)
@@ -181,6 +253,7 @@ sig <- data.frame(
   dlogit_Nava    = unname(dl_nava_sig),
   FDR_GEL        = gel_m$FDR,
   FDR_Nava       = nava_m$FDR,
+  PValue_GEL     = gel_m$PValue,
   PValue_Nava    = nava_m$PValue,
   stringsAsFactors = FALSE
 )
@@ -216,14 +289,14 @@ sig$flankingEE_1based   <- as.integer(vapply(ck_parts, `[`, character(1L), 7L))
 sig$long_5ss_pos  <- ifelse(sig$strand == "+", sig$longExonEnd_1based, sig$longExonStart_0base + 1L)
 sig$short_5ss_pos <- ifelse(sig$strand == "+", sig$shortEE_1based,     sig$shortES_0base + 1L)
 
-# ---- 2c. ENSG + PValue (GEL) from the raw rMATS A5SS file -------------------
-cat("Parsing rMATS A5SS file for ENSG + GEL PValue...\n")
+# ---- 2c. ENSG from the raw rMATS A5SS file -----------------------------------
+cat("Parsing rMATS A5SS file for ENSG...\n")
 a5 <- read.delim(file.path(RMATS_DIR, "A5SS.MATS.JC.txt"), stringsAsFactors = FALSE, check.names = FALSE)
 a5_ensg      <- sub("\\..*$", "", gsub('"', "", a5[[2L]]))
 # Full 6-coordinate key (chr + long/short exon + flanking exon) -- a 4-
 # coordinate key (dropping flanking exon) can collide across distinct rMATS
 # rows that reuse the same long/short exon boundary pair with a different
-# flanking exon, silently pulling the wrong row's PValue via match().
+# flanking exon, silently pulling the wrong row's ENSG via match().
 a5_joinkey_ns <- paste(a5[[4L]], as.integer(a5[[6L]]), as.integer(a5[[7L]]),
                        as.integer(a5[[8L]]), as.integer(a5[[9L]]),
                        as.integer(a5[[10L]]), as.integer(a5[[11L]]), sep = ":")
@@ -232,9 +305,7 @@ sig_joinkey <- paste(sig$chr, sig$longExonStart_0base, sig$longExonEnd_1based,
                      sig$flankingES_0base, sig$flankingEE_1based, sep = ":")
 hit_idx <- match(sig_joinkey, a5_joinkey_ns)
 sig$ensg        <- a5_ensg[hit_idx]
-sig$PValue_GEL  <- suppressWarnings(as.numeric(a5$PValue))[hit_idx]
-cat(sprintf("  Matched ENSG for %d / %d candidates; matched GEL PValue for %d / %d\n",
-            sum(!is.na(sig$ensg)), n_cand, sum(!is.na(sig$PValue_GEL)), n_cand))
+cat(sprintf("  Matched ENSG for %d / %d candidates\n", sum(!is.na(sig$ensg)), n_cand))
 
 # =============================================================================
 # 3. NDD panel + GTF-derived transcript/CDS annotation
@@ -599,6 +670,13 @@ stopifnot(all(c("a5ss_cand","selected_idx") %in% names(insT_loo)),
           all(c("a5ss_cand","selected_idx") %in% names(stemIII_loo)))
 insT_sel_events    <- insT_loo$a5ss_cand$gel_ev_id[insT_loo$selected_idx]
 stemIII_sel_events <- stemIII_loo$a5ss_cand$gel_ev_id[stemIII_loo$selected_idx]
+if (POOL != "all") {   # the all-sample pool has no signature of its own
+  pool_sel <- if (POOL == "insT") insT_sel_events else stemIII_sel_events
+  stopifnot("Pool's own signature events missing from its table" = all(pool_sel %in% sig$event_id))
+  pool_dir <- pool_loo$a5ss_cand$direction[pool_loo$selected_idx]
+  stopifnot("Table direction disagrees with LASSO direction" =
+              identical(as.numeric(sig$direction[match(pool_sel, sig$event_id)]), as.numeric(pool_dir)))
+}
 
 sig$is_insT_Tloop_signature <- sig$event_id %in% insT_sel_events
 sig$is_stemIII_signature    <- sig$event_id %in% stemIII_sel_events
@@ -783,6 +861,7 @@ out <- data.frame(
   stringsAsFactors                      = FALSE
 )
 
+out <- cbind(pool = POOL, out, stringsAsFactors = FALSE)
 stopifnot(nrow(out) == n_cand, !anyDuplicated(out$event_id))
 write.csv(out, OUT_CSV, row.names = FALSE)
 

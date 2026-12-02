@@ -2,15 +2,11 @@
 
 Everything here runs on the GEL research workspace only (never locally — see
 project CLAUDE.md). Flat folder by design; this file groups scripts by role
-and notes what has to run before what. Run from workspace root.
+and notes what has to run before what. Run from workspace root. R scripts run
+on the Desktop with `pixi run Rscript ...`; the `.sh` workers are submitted to
+the HPC with `bsub` (pixi is not available on the HPC nodes).
 
-**End-to-end orchestrator:** `bash scripts/gel/run_all.sh [phase ...]` runs
-the scripts below in dependency order, idempotently (skips a step whose
-expected output already exists). Phases: `data | signature | figures | null
-| export`. Default `all` runs data → signature → export → figures (dependency
-order); pass any subset to run only those.
-
-## 1. rMATS batch orchestration (6k whole-blood control cohort)
+## 1. rMATS batch orchestration (whole-blood control cohort)
 
 Run in this order:
 
@@ -22,147 +18,128 @@ Run in this order:
    (100 BAMs/batch). Internally drives:
    - `rmats_prep_array.sh` (one job per BAM array index — never submit directly)
    - `rmats_post.sh` (merges prep outputs per batch — never submit directly)
-3. **`combine_rmats_batches_cand_pool.R`** (see §2) — run directly (no LSF
-   wrapper) after all `rmats_post_b*` jobs finish.
 
-**Exception-handling scripts** (only needed if a batch fails, not part of the
-normal path):
+**Exception-handling scripts** (only needed if a batch fails):
 - `cleanup_dup_rmats_prep.sh` — removes duplicate `.rmats`/read_outcomes files
   in a prep tmp dir after a rerun.
 - `rerun_failed_qcfail_batches.sh` — identifies and resubmits failed prep
   indices for QC-fail continuation batches.
 - `resubmit_post_rerun_batches.sh` — resubmits rMATS post after prep dedup.
 
-## 2. Data processing (PSI matrices, salmon quant, candidate pool)
+## 2. Data processing (PSI matrices, salmon quant, genotypes)
 
 - **`build_psi_matrix.R`** — builds `outputs/psi_matrix.rds` from the GEL
-  11-case + 33-control rMATS run. Foundational input to almost everything
-  below and to `figure1.R`/`figure2.R`/the LOO scripts.
-- **`build_nava_psi_matrix.R`** — same, mirrored for Nava, → `outputs/nava_psi_matrix.rds`.
-- **`combine_rmats_batches_cand_pool.R`** — extracts PSI+IJC+SJC at the full
-  483-event A5SS candidate pool from the 6k-cohort rMATS batches →
-  `outputs/gel_controls_psi_cand_pool.rds`. Requires §1 (batches) to be done.
-  This is the current input for `score_gel_controls_insT.R`/`_stemIII.R` and
-  `figure_s6.R`.
+  11-case + 33-control rMATS run. Foundational input to the signature and
+  figure scripts.
+- **`build_nava_psi_matrix.R`** — same for Nava → `outputs/nava_psi_matrix.rds`.
 - **`make_sample_genotype.R`** — builds `data/sample_genotype.csv` (sample_id
   → HGVS) by matching the rMATS `b1` BAM order to participant genotype info.
-  Needed before the LOO scripts (§3) and any HGVS-based carrier classification.
 - **`build_salmon_quant_paths.sh`** — builds `data/salmon_quant_paths.csv`
-  (platekey → salmon quant path) for the 44-sample dev cohort, from local
-  BAM path lists. Needed by `figure2.R` Panel F (STX16 TPM) and
-  `figure3.R` Panel C (CINP TPM) — its `platekey` column uses rMATS
-  sample IDs (`gel:case:N`/`gel:control:N`), which is what those scripts
-  filter on.
-## 3. Signature creation (LOO fitting + scoring)
+  (platekey → salmon quant path) for the 44-sample dev cohort; used by the TPM
+  panels of the figure scripts.
 
-Run after §2's PSI matrices, `sample_genotype.csv`, and the locked split CSV
-(`data/split_dev_holdout_v4_mixed.csv`) exist:
+## 3. Signature creation (strict feature selection)
 
-- **`loo_evaluate_insT_lasso.R`** → `outputs/loo_results_insT_lasso.rds`. Canonical.
-- **`loo_evaluate_stemIII_lasso.R`** → `outputs/loo_results_stemIII_lasso.rds`. Canonical.
+Every selection step uses training samples only; held-out samples are scored
+at the end. Run in this order:
 
-Then, after §2's `combine_rmats_batches_cand_pool.R` output exists:
+1. **`strict_featsel_prepare.R`** (Desktop) — writes the training/holdout splits
+   (`data/split_strict_featsel.csv`, `data/split_strict_featsel_stemIII.csv`)
+   and the rMATS stat input directories under
+   `outputs/strict_featsel/rmats_stat/`.
+2. **`strict_featsel_rmats_stat.sh`** (HPC, `bsub`) — runs `rmats.py --task stat`
+   in each input directory (training-only significance).
+3. **`strict_featsel_insT_lasso.R`** (Desktop) — T-loop (n.64_65insT) signature,
+   11 events → `outputs/strict_featsel/loo_results_insT_lasso_strict.rds`.
+   Holdout: n.64_65insT cases and controls from both cohorts.
+4. **`strict_featsel_stemIII_lasso.R`** (Desktop) — Stem III signature;
+   one lymphocyte n.76C>T individual and the same 6 controls as insT held out →
+   `outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds`.
+5. **`strict_featsel_extract_6k.R`** — extracts PSI+IJC+SJC for the control
+   cohort at the strict candidate pools →
+   `outputs/strict_featsel/gel_controls_psi_strict_pool.rds`.
+6. **`score_gel_controls_insT.R`** / **`score_gel_controls_stemIII.R`** — score
+   the 5,976 unmatched whole-blood controls (one RNA sample per participant;
+   development cohort, biallelic and high-depth cases excluded) →
+   `outputs/strict_featsel/gel_controls_{insT,stemIII}_robustness.rds`.
 
-- **`score_gel_controls_insT.R`** → scores the ~6k whole-blood controls
-  against the insT signature (`outputs/gel_controls_insT_robustness.rds`).
-- **`score_gel_controls_stemIII.R`** → same, for stemIII.
+Check:
+- **`audit_unmatched_controls.R`** — counts the unmatched-control set after each
+  exclusion and flags participants with several RNA samples or overlap with
+  the development cohort.
 
 ## 4. Paper figures
 
-Each pulls together outputs from §2, §3, and §6. See each script's own header
-for its exact input list; summary:
+See each script's own header for its exact input list.
 
-- **`figure1.R`** — needs `psi_matrix.rds`/`nava_psi_matrix.rds` (§2),
-  `sample_genotype.csv`/`nava_severity_labels.csv`/split CSV (§2). Panels A-D
-  only (variant carrier bar plot, sig-event Venn, PCA, insT dlogit scatter).
-- **`figure2.R`** — needs `loo_results_insT_lasso.rds` (§3),
-  `gel_controls_insT_robustness.rds` (§3), both PSI matrices (§2),
-  `gel_controls_psi_cand_pool.rds` (§2), `a5ss_candidate_full_table.csv` (§6),
-  `salmon_quant_paths.csv` (§2), `control_manifest.csv` (§1). Panels A-C
-  (insT LASSO coef bar / P(case) by cohort / unmatched-control violin, moved
-  from old `figure1.R` E-G) plus D-F (P(case) by variant group / event
-  annotation table / STX16 TPM).
-- **`figure3.R`** — needs both LOO results (§3), both PSI matrices (§2),
-  `gel_controls_psi_cand_pool.rds` (§2), `a5ss_candidate_full_table.csv`
-  (§6), `salmon_quant_paths.csv` (§2). Panels A-C (Stem III classifier +
-  event table + CINP TPM) plus D (insT + stemIII heatmap).
-- **`figure_s3.R`** — GEL delta-logit-PSI scatter (whole-blood vs lymphocytes)
-  for the sig-in-both event set. Needs both PSI matrices (§2),
-  `sample_genotype.csv` (§2).
-- **`figure_s4.R`** — NOT a plot (Figure S4 itself is built manually in
-  Illustrator). Needs `figure1_summary.rds` (produced by `figure1.R`),
-  both LOO results (§3). Computes and prints/saves the sites-filtering
-  funnel counts (all quantified events down to the insT and Stem III K=6
-  signatures) as a single reproducible record for whatever goes into that
-  figure. All counts read from already-computed outputs, nothing
-  re-derived from raw PSI matrices.
-- **`figure_s5.R`** — log2(TPM+1) boxplots (WB control vs carrier) for
-  insT/stemIII signature genes not already shown in
-  `figure2.R`/`figure3.R`'s own TPM panels. Needs both LOO results (§3),
-  `psi_matrix.rds` (§2), `a5ss_candidate_full_table.csv` (§6),
-  `salmon_quant_paths.csv` (§2).
-- **`figure_s6.R`** — validation and specificity of the ReNU splicing
-  signature in the ~5,984 whole-blood control cohort. Needs
-  `loo_results_insT_lasso.rds` (§3), `gel_controls_psi_cand_pool.rds` (§2),
-  `psi_matrix.rds` (§2).
-- **`figure_s7.R`** — sequence-motif panels for the signature events.
-  Needs both LOO results (§3), `data/rmats/A5SS.MATS.JC.txt`.
+- **`figure1.R`** — Figure 1: variant groups, significant-event overlap, PCA,
+  T-loop Δlogit-PSI scatter. Needs both PSI matrices, `sample_genotype.csv`,
+  `nava_severity_labels.csv` → `outputs/figure1_summary.rds`.
+- **`figure2.R`** — Figure 2: T-loop signature (coefficients, P(case) by
+  cohort and genotype, unmatched controls, event table, TPM panel). Needs the
+  strict T-loop RDS, `gel_controls_insT_robustness.rds`,
+  `gel_controls_psi_strict_pool.rds`, `a5ss_candidate_table_insT.csv` (§6),
+  `salmon_quant_paths.csv`, `control_manifest.csv`.
+- **`figure3.R`** — Figure 3: Stem III signature and the combined T-loop +
+  Stem III heatmap. Needs both strict RDS files,
+  `gel_controls_stemIII_robustness.rds`, `gel_controls_psi_strict_pool.rds`,
+  `a5ss_candidate_table_stemIII.csv` (§6).
+- **`figure_s3.R`** — Δlogit-PSI scatter, whole blood vs lymphocytes, for events
+  significant in both cohorts. Needs both PSI matrices.
+- **`figure_s4.R`** — not a plot: computes the candidate-filtering counts for
+  the Figure S4 flowchart. Needs `figure1_summary.rds` and both strict RDS files.
+- **`figure_s5.R`** — log2(TPM+1) for signature genes not shown in Figures 2/3.
+- **`figure_s6.R [insT|stemIII]`** — specificity in the unmatched whole-blood
+  controls: per-site PSI, PCA by age/sex/depth, false positives by number of
+  quantified sites.
+- **`figure_s7.R`** — splice-site context of the signature events (SpliceAI
+  donor strengths, sequence logos). Needs both candidate tables and
+  `data/spliceai_ref_scores/by_chrom`.
+- **`go_enrichment_candidates.R`** — GO over-representation for the concordant
+  T-loop and Stem III candidate genes (reported in the text, not a figure).
 
 ## 5. Robustness experiment — null LASSO within batch
 
-See paper methods for the design. Runs in three phases: draw (Desktop, pixi)
-→ rMATS statistical test (HPC, LSF array) → LASSO scoring + aggregate
-(Desktop, pixi).
+Runs in three phases: draw (Desktop) → rMATS statistical test (HPC, LSF array)
+→ LASSO scoring + aggregate (Desktop).
 
 - **`check_batch_clean_availability.R`** — per-batch count of samples
-  surviving the clean-unmatched filter (6k minus dev-overlap ∪ biallelic ∪
-  HD case). Reports which batches have ≥ N clean samples for a given draw
-  size. Run first to confirm feasibility.
-- **`null_lasso_within_batch.R`** — single-draw driver. Env vars `BATCH_ID`,
-  `DRAW_SEED`. Phase 1 draws 11 pseudo-cases + 33 pseudo-controls within a
-  batch and prints a bsub for phase 2; phase 3 re-runs the same script to
-  score once rMATS output is present.
+  surviving the clean-unmatched filter; run first to confirm feasibility.
+- **`null_lasso_within_batch.R`** — single-draw driver (env vars `BATCH_ID`,
+  `DRAW_SEED`).
 - **`null_lasso_permutations.R`** — batch-of-draws driver (stratified across
   qualifying batches). Env vars `PER_BATCH`, `N_CASES`, `N_CTRLS`,
-  `N_HOLDOUT`, `SAMPLE_TAG`. Phase 1 writes a permutation manifest +
-  drawn_samples.csv per perm, prints an LSF array bsub; phase 3 scores each
-  perm and aggregates AUCs into
+  `N_HOLDOUT`, `N_HOLDOUT_CTRL`, `SAMPLE_TAG`. With `N_HOLDOUT_CTRL > 0`
+  (strict mode), held-out pseudo-cases and pseudo-controls are excluded from
+  the rMATS stat step and every later step, matching the strict T-loop design
+  (`N_CASES=19 N_CTRLS=54 N_HOLDOUT=5 N_HOLDOUT_CTRL=6`). Aggregates into
   `outputs/null_within_batch/<SAMPLE_TAG>/<AGG_TAG>/null_auc_distribution.csv`.
-- **`null_lasso_rmats_stat.sh`** — HPC worker for one draw: runs
-  `prepare_stat_inputs.py` + `rmats.py --task stat` inside the rMATS
-  singularity container to produce case-vs-control LRT p-values identical
-  to a native rMATS run. Truncates non-A5SS event tables to header-only
-  before `--task stat` to keep runtime in seconds.
-- **`null_lasso_rmats_stat_array.sh`** — LSF-array wrapper: reads
-  `permutation_manifest.csv`, resolves its `LSB_JOBINDEX` row, delegates to
-  `null_lasso_rmats_stat.sh`. Idempotent (skips a perm whose A5SS output
-  already exists).
-- **`summarise_null_auc.R`** — reads a `null_auc_distribution.csv`, prints
-  the K-selected/chosen-lambda tables, per-group (1se_fit / min_fit /
-  intercept_only) AUC summaries, joint AUC=1 counts, and writes
-  `null_auc_distribution_histogram.pdf` alongside the CSV.
+- **`null_lasso_rmats_stat.sh`** — HPC worker for one draw (`rmats.py --task
+  stat` in the rMATS container, A5SS only).
+- **`null_lasso_rmats_stat_array.sh`** — LSF-array wrapper over the
+  permutation manifest; idempotent.
+- **`summarise_null_auc.R`** — summary tables and histogram for a
+  `null_auc_distribution.csv`.
+- **`null_auc_export.R`** — airlock-safe export of the null AUC results
+  (default `SAMPLE_TAG=strict_n19v54`).
 
 ## 6. Airlock exports
 
-Run after §3 (need LOO results) unless noted. Note: `export_a5ss_candidate_full_table.R`
-must actually run before §4 figures — its output `a5ss_candidate_full_table.csv`
-feeds `figure2.R`/`figure3.R`/`figure_s5.R`. The other exports are airlock-
-only and can run at any point after §3.
-
-- **`export_insT_signature.R`** / **`export_stemIII_signature.R`** — the
-  canonical signature exports (event coords, direction, beta) →
-  `data/splicing_signature/insT_stemIII_export/`. GEL-protected until airlocked.
-- **`export_rmats_summary_allTypes.R`** — strips the dev-cohort rMATS output
-  (all 5 event types) down to group-level stats only, for airlock.
-- **`export_a5ss_candidate_full_table.R`** — full ~105-event shared
-  (sig-in-both) A5SS pool, concordant and discordant, with GTF protein
-  consequence/transcript tier/NDD panel annotation → `outputs/a5ss_candidate_full_table.csv`.
-  Needs §3 (both LOO results, for signature membership flags) to exist first.
-  Feeds `figure2.R`/`figure3.R`'s event-schematic and CINP/STX16 TPM panels.
-- **`export_rnaseq_participants.py`** — participant ID / cohort-role
-  exports for airlock requests. Writes `outputs/v4_signature_participants.csv`
-  (structured, one row per platekey) and `outputs/airlock_participant_ids.txt`
-  (de-duplicated participant_ids, one per line — the airlock payload).
-  Overlay cohorts opt-in via `--include-biallelic --include-hd --include-6k`;
-  pass all three for the full Figure 1-2 + S3/S6 export scope. Independent
-  of the signature LOO results.
+- **`export_insT_signature.R`** / **`export_stemIII_signature.R`** — signature
+  exports (event coordinates, direction, weight, intercept) from the strict RDS
+  files → `outputs/strict_featsel/{insT,stemIII}_signature_export{.csv,_meta.txt}`.
+- **`export_a5ss_candidate_full_table.R <insT|stemIII|all>`** — candidate
+  tables (concordant and discordant events, with transcript annotation,
+  protein consequence and per-cohort effect sizes) →
+  `outputs/strict_featsel/a5ss_candidate_table_{insT,stemIII,all}.csv`. `insT`
+  and `stemIII` use each signature's training samples and must run before the
+  Figure 2/3/S5/S7 scripts; `all` (every case vs every control, 105 events)
+  feeds only the comparison with published event lists
+  (`scripts/compare_105_vs_chen_and_nava.R`).
+- **`export_rmats_summary_allTypes.R`** — dev-cohort rMATS output (all 5 event
+  types) reduced to group-level statistics, for airlock.
+- **`export_rnaseq_participants.py`** — participant ID / cohort-role exports
+  for airlock requests.
+- **`donor_variant_get_vcf_paths.py`** — finds the germline small-variant VCF
+  for each of the 44 development-cohort samples, for the donor-site variant
+  check.

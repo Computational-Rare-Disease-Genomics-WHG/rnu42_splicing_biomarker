@@ -12,12 +12,12 @@
 #                          Nava + that DIV (no significance/concordance
 #                          requirement). Expected vs observed % per DIV,
 #                          with fold enrichment and exact p (phyper).
-#   Panel B (row 2)      - 95-event candidate pool scatter, x = mean delta
+#   Panel B (row 2)      - concordant insT candidate pool scatter, x = mean delta
 #                          logit-PSI (WB+lymphocyte insT carriers - controls),
 #                          y = delta logit-PSI (iPSC ReNU - KOLF), per DIV.
 #                          Hollow/filled by FDR<0.05 in iPSC. R^2 (all) and
 #                          R^2 (FDR<0.05 subset) annotated.
-#   Panel C (row 3)      - same x/y, restricted to the 6 insT signature
+#   Panel C (row 3)      - same x/y, restricted to the insT signature
 #                          events only, gene-labelled, y=x line. R^2 per DIV.
 #   Panel D (row 4)      - insT LASSO P(case) by cell line and DIV stage
 #                          (KOLF vs ReNU, jittered points + group median
@@ -31,11 +31,11 @@
 # quantifiability heatmap also live in the consolidated figure_s8.R.
 #
 # Inputs (local; no GEL data touched):
-#   outputs/ipsc_insT_signature_scores.rds
+#   outputs/strict_featsel/ipsc_insT_signature_scores.rds
 #       built by scripts/score_ipsc_against_insT_signature.R; carries
 #       per_sample (uniform_sum / lasso_prob) for panel D.
-#   outputs/candidate_table/table1_ipsc_annotated.csv
-#       Table 1 (GEL airlock-approved A5SS candidate pool export) joined
+#   outputs/strict_featsel/table1_ipsc_annotated.csv
+#       insT candidate table (GEL airlock export 3852171732744273920) joined
 #       against the per-DIV iPSC rMATS (export_table_s4_ipsc.R):
 #       coordinates, insT-signature flag, precomputed WB/lymphocyte delta
 #       logit-PSI, and precomputed per-DIV iPSC delta logit-PSI/FDR/PValue,
@@ -43,8 +43,8 @@
 #       iPSC rMATS data changes.
 #
 # Outputs:
-#   outputs/figures/figure4.pdf
-#   outputs/figures/figure4.png
+#   outputs/strict_featsel/figures/figure4.pdf
+#   outputs/strict_featsel/figures/figure4.png
 #
 # Run from project root:
 #   Rscript scripts/score_ipsc_against_insT_signature.R   # first run only
@@ -62,10 +62,10 @@ suppressPackageStartupMessages({
 })
 
 # ---- Configuration ----------------------------------------------------------
-SCORE_RDS      <- "outputs/ipsc_insT_signature_scores.rds"
-CANDIDATE_CSV  <- "outputs/candidate_table/table1_ipsc_annotated.csv"
+SCORE_RDS      <- "outputs/strict_featsel/ipsc_insT_signature_scores.rds"
+CANDIDATE_CSV  <- "outputs/strict_featsel/table1_ipsc_annotated.csv"
 
-OUT_DIR_FIG    <- "outputs/figures"
+OUT_DIR_FIG    <- "outputs/strict_featsel/figures"
 OUT_FIG_4_PDF  <- file.path(OUT_DIR_FIG, "figure4.pdf")
 OUT_FIG_4_PNG  <- file.path(OUT_DIR_FIG, "figure4.png")
 
@@ -92,7 +92,7 @@ pub_theme <- theme_classic(base_size = 9) +
         legend.text      = element_text(size = 7),
         plot.margin      = margin(2, 2, 2, 2))
 
-# ---- Shared setup for panels A/B/C: 95-event candidate pool -----------------
+# ---- Shared setup for panels A/B/C: concordant insT candidate pool ----------
 candidate_tbl <- read_csv(CANDIDATE_CSV, show_col_types = FALSE)
 candidate_tbl <- candidate_tbl[candidate_tbl$concordant, ]
 candidate_tbl$delta_wb_ly <- rowMeans(
@@ -329,7 +329,7 @@ fig_b <- ggplot(pool_df, aes(x = delta_wb_ly, y = delta_ip)) +
   pub_theme +
   theme(strip.text = element_text(size = 8, face = "bold"))
 
-# ---- Panel C: insT signature (6 events) scatter, per DIV --------------------
+# ---- Panel C: insT signature events scatter, per DIV ------------------------
 ann_c <- do.call(rbind, lapply(DIVS_LABEL, function(div) {
   inst_sub <- inst_df[inst_df$DIV == div, ]
   r2 <- if (nrow(inst_sub) >= 3L)
@@ -347,51 +347,28 @@ legend_fdr <- data.frame(
   fdr_sig     = c(TRUE, FALSE),
   DIV         = factor(DIVS_LABEL[1], levels = DIVS_LABEL))
 
-# Gene labels sit at a FIXED (x, y) slot that is IDENTICAL across all 4 DIV
-# facets, with a thin leader line to the actual per-DIV point -- rather than
-# letting ggrepel re-solve independently per facet (which put the same gene's
-# label in a different spot in every panel, and could still land two labels
-# on top of each other e.g. RPS15A/PTBP3 in DIV1, where their points are
-# almost coincident). label_y is placed relative to the y=x diagonal
-# (delta_wb_ly + dy) rather than an independent rank-based slot -- the
-# diagonal is the same in every facet, and alternating the offset sign for
-# x-adjacent genes (CTDSP2 below vs PTBP3 above; RPS15A below vs MAP4K4
-# above) keeps their fixed label slots well clear of each other even though
-# their x positions (and often their real per-DIV points) sit close
-# together. TOP1 and MAP4K4 also get a small dx (moved diagonally up-left)
-# since a pure vertical offset still landed on top of their own point in
-# some DIVs (their per-DIV points scatter close to the diagonal, i.e. close
-# to whatever y a vertical-only offset would land on). Six genes, hand-tuned
-# offsets -- fixed signature, safe to hardcode.
-DIAG_OFFSET   <- c(TOP1 = -0.9, CTDSP2 = -1.3, PTBP3 = 1.3,
-                   RPS15A = -1.3, MAP4K4 = 1.0,  STX16 = 1.6)
-DIAG_X_OFFSET <- c(TOP1 = -0.2, CTDSP2 = 0,    PTBP3 = 0,
-                   RPS15A = 0,    MAP4K4 = -0.7, STX16 = 0)
-# TOP1 sits right at the panel's left edge, so it has no room to be centred
-# on its (already leftmost) label slot without the text's right half
-# reaching back onto the point -- right-align it instead so the whole word
-# sits to the point's left. Every other gene keeps centred text.
-LABEL_HJUST <- c(TOP1 = 1, CTDSP2 = 0.5, PTBP3 = 0.5,
-                 RPS15A = 0.5, MAP4K4 = 0.5, STX16 = 0.5)
-gene_label_pos <- unique(inst_df[, c("gene", "delta_wb_ly")])
-gene_label_pos$label_x <- gene_label_pos$delta_wb_ly + DIAG_X_OFFSET[gene_label_pos$gene]
-gene_label_pos$label_y <- gene_label_pos$delta_wb_ly + DIAG_OFFSET[gene_label_pos$gene]
-gene_label_pos$hjust   <- LABEL_HJUST[gene_label_pos$gene]
-inst_df <- merge(inst_df, gene_label_pos[, c("gene", "label_x", "label_y", "hjust")], by = "gene")
+# Gene labels drawn once, in the first DIV facet only: each gene has the same
+# x (blood effect) in every facet, so one labelled facet identifies the points
+# in all four. Labels are pushed into the empty off-diagonal corners
+# (positive-effect genes down-right, negative up-left), then ggrepel spaces them.
+label_c <- inst_df[inst_df$DIV == DIVS_LABEL[1], ]
+label_c$nudge_x <- ifelse(label_c$delta_wb_ly > 0,  1.2, -0.6)
+label_c$nudge_y <- ifelse(label_c$delta_wb_ly > 0, -1.6,  1.4)
 
 fig_c <- ggplot(inst_df, aes(x = delta_wb_ly, y = delta_ip)) +
   geom_hline(yintercept = 0, colour = "grey60", linewidth = 0.3) +
   geom_vline(xintercept = 0, colour = "grey60", linewidth = 0.3) +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey60", linewidth = 0.3) +
-  geom_segment(aes(xend = label_x, yend = label_y), colour = PAL_TLOOP,
-              linewidth = 0.2, alpha = 0.5) +
   geom_point(aes(fill = fill_col), colour = PAL_TLOOP, shape = 21, size = 2.2, stroke = 0.6) +
   scale_fill_identity() +
   geom_point(data = legend_fdr, aes(shape = fdr_sig), colour = "grey30", size = 1.8) +
   scale_shape_manual(name = NULL, values = c(`TRUE` = 16, `FALSE` = 1),
                      labels = c(`TRUE` = "iPSC FDR < 0.05", `FALSE` = "iPSC FDR ≥ 0.05")) +
-  geom_text(aes(x = label_x, y = label_y, label = gene, hjust = hjust),
-           colour = PAL_TLOOP, size = 2.6, fontface = "italic") +
+  geom_text_repel(data = label_c, aes(label = gene), colour = PAL_TLOOP,
+                  nudge_x = label_c$nudge_x, nudge_y = label_c$nudge_y,
+                  size = 2.2, fontface = "italic", segment.size = 0.2,
+                  segment.alpha = 0.5, box.padding = 0.3, point.padding = 0.15,
+                  min.segment.length = 0, max.overlaps = Inf, seed = 1) +
   geom_text(data = ann_c, aes(x = -ax_lim, y = ax_lim, label = label),
             inherit.aes = FALSE, hjust = 0, vjust = 1, size = 2.6, colour = "grey20") +
   facet_wrap(~ DIV, nrow = 1) +

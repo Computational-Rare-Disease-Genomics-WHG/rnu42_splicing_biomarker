@@ -5,7 +5,7 @@
 # (which does the same for the GEL 11-case + 33-control rMATS run).
 #
 # Output schema is identical to outputs/psi_matrix.rds so downstream scripts
-# (loo_evaluate_v4.R, figure-1 comparison scripts, direction concordance)
+# (strict_featsel_*_lasso.R, figure-1 comparison scripts, direction concordance)
 # can read both cohorts with the same code path.
 #
 # Inputs:

@@ -23,7 +23,7 @@
 #   DRAW_SEED  default 1     (RNG seed; permutations use different seeds)
 #   OUT_TAG    default sprintf("batch%d_seed%d", BATCH_ID, DRAW_SEED)
 #
-# LASSO mirrors loo_evaluate_insT_lasso.R:
+# LASSO mirrors the insT signature fit (strict_featsel_insT_lasso.R):
 #   - candidate space: A5SS FDR<0.05 pseudo-comparison, min(IJC+SJC)>=10
 #     within the 44 drawn samples, MAX_PER_GENE=1 by G_AUC
 #   - feature = direction * (bblogit(ijc+0.5, sjc) - mu_ctrl_pseudo)
@@ -105,7 +105,7 @@ parse_counts <- function(col, n) {
 }
 build_coord_nostrand_a5ss <- function(df) {
   # KNOWN BUG: A5SS is chr + strand + 6 coord cols = columns 4:11 (see
-  # combine_rmats_batches_cand_pool.R / export_table_s4_ipsc.R /
+  # strict_featsel_extract_6k.R / export_table_s4_ipsc.R /
   # figure_s7.R for the canonical slice). This function slices 4:9,
   # truncating the last two coord cols, so the tag it emits is NOT the
   # canonical coord_nostrand. It is only written into the per-perm

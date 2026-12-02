@@ -57,4 +57,19 @@ scripts/gel/export_signature_scores_for_coauthor.R
 scripts/gel/list_wb_control_insT_outliers.R
 scripts/gel/donor_variant_check.R
 scripts/fraser_other_cohort_insT_check.R
+scripts/gel/rmats_recurrence_gel_nava.R
 __pycache__/
+
+# ── Shelved: missing-event submodel fitting (not used for the paper revision) ──
+# Kept on disk only, in case this is picked up again.
+scripts/gel/subset_refit_weights.R
+scripts/gel/check_subset_refit_outliers.R
+scripts/gel/check_subset_refit_full_vs_signature.R
+scripts/gel/check_lambda_grid.R
+scripts/gel/pattern_submodel_test.R
+scripts/gel/pattern_submodel_weights.R
+
+# ── Exploratory iPSC follow-ups (not in the paper; kept on disk only) ─────────
+scripts/ipsc_long_gene_expression.R
+scripts/ipsc_div1_maturation_check.R
+scripts/ipsc_phf3_signature_check.R

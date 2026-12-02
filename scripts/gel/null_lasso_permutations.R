@@ -22,7 +22,21 @@
 #   N_CASES     default 11   (pseudo-cases per draw at rMATS step)
 #   N_CTRLS     default 33   (pseudo-controls per draw at rMATS step)
 #   N_HOLDOUT   default 3    (of the N_CASES, held out from LASSO training)
-#   SAMPLE_TAG  default sprintf("n%dv%d", N_CASES, N_CTRLS)   subdir name
+#   N_HOLDOUT_CTRL default 0 (of the N_CTRLS, held out). > 0 = strict mode:
+#               held-out pseudo-cases AND pseudo-controls are fixed at the draw
+#               and left out of the rMATS stat step and every later step, as in
+#               strict_featsel_insT_lasso.R. Their counts come from the batch's
+#               original A5SS.MATS.JC.txt. Holdout AUC = held-out pseudo-cases
+#               vs held-out pseudo-controls. With 0 (legacy), held-out
+#               pseudo-cases are in the stat step and are scored against the
+#               training pseudo-controls.
+#   SAMPLE_TAG  default sprintf("n%dv%d", N_CASES, N_CTRLS), prefixed
+#               "strict_" in strict mode; subdir name
+#
+# Strict run matching the strict insT design (14 train cases vs 48 train
+# controls; 5 held-out cases vs 6 held-out controls):
+#   N_CASES=19 N_CTRLS=54 N_HOLDOUT=5 N_HOLDOUT_CTRL=6 \
+#     pixi run Rscript scripts/gel/null_lasso_permutations.R
 #   AGG_TAG     default sprintf("stratified_p%d", PER_BATCH)
 #   N_CORES     default detectCores()-1
 #
@@ -67,11 +81,14 @@ LAMBDA_RULE  <- "lambda.1se"
 N_CASES   <- as.integer(Sys.getenv("N_CASES",   "11"))
 N_CTRLS   <- as.integer(Sys.getenv("N_CTRLS",   "33"))
 N_HOLDOUT <- as.integer(Sys.getenv("N_HOLDOUT", "3"))
-stopifnot(N_HOLDOUT < N_CASES)
+N_HOLDOUT_CTRL <- as.integer(Sys.getenv("N_HOLDOUT_CTRL", "0"))
+STRICT    <- N_HOLDOUT_CTRL > 0L
+stopifnot(N_HOLDOUT < N_CASES, N_HOLDOUT_CTRL < N_CTRLS)
 
 PER_BATCH  <- as.integer(Sys.getenv("PER_BATCH", "17"))
 SAMPLE_TAG <- Sys.getenv("SAMPLE_TAG",
-                          sprintf("n%dv%d", N_CASES, N_CTRLS))
+                          sprintf("%sn%dv%d", if (STRICT) "strict_" else "",
+                                  N_CASES, N_CTRLS))
 AGG_TAG    <- Sys.getenv("AGG_TAG", sprintf("stratified_p%d", PER_BATCH))
 OUT_ROOT   <- file.path(WORKSPACE, "outputs/null_within_batch", SAMPLE_TAG)
 AGG_DIR    <- file.path(OUT_ROOT, AGG_TAG)
@@ -95,8 +112,15 @@ perm_out_dir <- function(row) {
 perm_drawn_csv <- function(row) file.path(perm_out_dir(row), "drawn_samples.csv")
 perm_a5_out    <- function(row) file.path(perm_out_dir(row),
                                           "rmats_stat_od", "A5SS.MATS.JC.txt")
+# Original per-batch rMATS output: every batch sample in SAMPLE_1, in
+# bam_list_for_post.txt order (= batch_idx0 + 1)
+batch_a5_out   <- function(batch_id) file.path(WORKSPACE, "outputs/rmats_controls",
+                                               paste0("batch_", batch_id),
+                                               "A5SS.MATS.JC.txt")
 
-cat(sprintf("=== null_lasso_permutations: PER_BATCH=%d ===\n", PER_BATCH))
+cat(sprintf("=== null_lasso_permutations: PER_BATCH=%d%s ===\n", PER_BATCH,
+            if (STRICT) sprintf(", strict (holdout %d cases + %d controls)",
+                                N_HOLDOUT, N_HOLDOUT_CTRL) else ""))
 cat(sprintf("AGG_DIR: %s\n", AGG_DIR))
 
 # --------------------------------------------------------------------------
@@ -224,6 +248,14 @@ do_draw_one <- function(row) {
                    bc$pos1based[ctrl_local_idx] - 1L),
     stringsAsFactors = FALSE
   )
+  if (STRICT) {
+    # Fix the held-out samples now; null_lasso_rmats_stat.sh reads only the
+    # "case" and "control" roles, so they never reach the stat step
+    ho_case <- sample.int(N_CASES, N_HOLDOUT)
+    ho_ctrl <- N_CASES + sample.int(N_CTRLS, N_HOLDOUT_CTRL)
+    drawn_df$role[ho_case] <- "holdout_case"
+    drawn_df$role[ho_ctrl] <- "holdout_control"
+  }
   write.csv(drawn_df, perm_drawn_csv(row), row.names = FALSE)
 }
 
@@ -232,6 +264,9 @@ do_score_one <- function(row) {
   drawn_df <- read.csv(perm_drawn_csv(row), stringsAsFactors = FALSE)
   case_platekeys <- drawn_df$platekey[drawn_df$role == "case"]
   ctrl_platekeys <- drawn_df$platekey[drawn_df$role == "control"]
+  # Samples in the stat step (all drawn samples in legacy mode)
+  n_case_stat <- length(case_platekeys)
+  n_ctrl_stat <- length(ctrl_platekeys)
 
   # fread + column select: skip 15 unused columns, parse ~10x faster.
   a5 <- fread(perm_a5_out(row),
@@ -239,10 +274,10 @@ do_score_one <- function(row) {
                          "IJC_SAMPLE_1", "SJC_SAMPLE_1",
                          "IJC_SAMPLE_2", "SJC_SAMPLE_2", "FDR"),
               data.table = FALSE, showProgress = FALSE)
-  ijc_case <- parse_counts(a5$IJC_SAMPLE_1, N_CASES)
-  sjc_case <- parse_counts(a5$SJC_SAMPLE_1, N_CASES)
-  ijc_ctrl <- parse_counts(a5$IJC_SAMPLE_2, N_CTRLS)
-  sjc_ctrl <- parse_counts(a5$SJC_SAMPLE_2, N_CTRLS)
+  ijc_case <- parse_counts(a5$IJC_SAMPLE_1, n_case_stat)
+  sjc_case <- parse_counts(a5$SJC_SAMPLE_1, n_case_stat)
+  ijc_ctrl <- parse_counts(a5$IJC_SAMPLE_2, n_ctrl_stat)
+  sjc_ctrl <- parse_counts(a5$SJC_SAMPLE_2, n_ctrl_stat)
   depth_case <- ijc_case + sjc_case
   depth_ctrl <- ijc_ctrl + sjc_ctrl
   # Vectorised row-mins via pmin across columns (replaces apply(,1,min)
@@ -258,7 +293,7 @@ do_score_one <- function(row) {
   bblogit_ctrl <- bblogit_at_events(ijc_ctrl, sjc_ctrl)
 
   # Direction from mean bblogit difference (fast, vectorised, matches how
-  # loo_evaluate_insT_lasso.R computes direction from dlogit means).
+  # strict_featsel_insT_lasso.R computes direction from dlogit means).
   mean_case_v <- rowMeans(bblogit_case, na.rm = TRUE)
   mean_ctrl_v <- rowMeans(bblogit_ctrl, na.rm = TRUE)
   dl          <- mean_case_v - mean_ctrl_v
@@ -281,10 +316,10 @@ do_score_one <- function(row) {
     # Row-wise ranks. Ties get average rank; NAs propagate but are rare
     # here because the min-depth filter already guaranteed finite bblogit.
     ranks_c <- t(apply(combined_c, 1L, rank, na.last = "keep"))
-    R1 <- rowSums(ranks_c[, seq_len(N_CASES), drop = FALSE], na.rm = TRUE)
-    n_case_ok <- rowSums(!is.na(combined_c[, seq_len(N_CASES),
+    R1 <- rowSums(ranks_c[, seq_len(n_case_stat), drop = FALSE], na.rm = TRUE)
+    n_case_ok <- rowSums(!is.na(combined_c[, seq_len(n_case_stat),
                                            drop = FALSE]))
-    n_ctrl_ok <- rowSums(!is.na(combined_c[, (N_CASES + 1L):(N_CASES + N_CTRLS),
+    n_ctrl_ok <- rowSums(!is.na(combined_c[, n_case_stat + seq_len(n_ctrl_stat),
                                            drop = FALSE]))
     U <- R1 - n_case_ok * (n_case_ok + 1) / 2
     auc_c <- U / (n_case_ok * n_ctrl_ok)
@@ -325,9 +360,14 @@ do_score_one <- function(row) {
   )
 
   perm_seed <- row$batch_id * 100000L + row$within_batch_seed
-  set.seed(perm_seed)
-  ho_case_idx    <- sort(sample.int(N_CASES, N_HOLDOUT, replace = FALSE))
-  train_case_idx <- setdiff(seq_len(N_CASES), ho_case_idx)
+  if (STRICT) {
+    # Held-out samples were left out of the stat step; every stat case trains
+    train_case_idx <- seq_len(n_case_stat)
+  } else {
+    set.seed(perm_seed)
+    ho_case_idx    <- sort(sample.int(N_CASES, N_HOLDOUT, replace = FALSE))
+    train_case_idx <- setdiff(seq_len(N_CASES), ho_case_idx)
+  }
   n_train_case   <- length(train_case_idx)
 
   bblogit_case_cand <- bblogit_case[keep_idx, , drop = FALSE]
@@ -339,7 +379,7 @@ do_score_one <- function(row) {
                        1L, cand$direction, "*")
 
   X_train <- t(cbind(orient_case[, train_case_idx, drop = FALSE], orient_ctrl))
-  y_train <- c(rep(1L, n_train_case), rep(0L, N_CTRLS))
+  y_train <- c(rep(1L, n_train_case), rep(0L, n_ctrl_stat))
   rownames(X_train) <- c(case_platekeys[train_case_idx], ctrl_platekeys)
   if (anyNA(X_train)) {
     col_mean <- colMeans(X_train, na.rm = TRUE)
@@ -380,19 +420,47 @@ do_score_one <- function(row) {
   train_auc <- auc_two_sample(preval_lp[y_train == 1L],
                               preval_lp[y_train == 0L])
 
-  X_holdout <- t(orient_case[, ho_case_idx, drop = FALSE])
-  if (anyNA(X_holdout)) {
-    col_mean <- colMeans(X_train, na.rm = TRUE)
-    for (j in which(colSums(is.na(X_holdout)) > 0L)) {
-      X_holdout[is.na(X_holdout[, j]), j] <- col_mean[j]
+  impute_train_mean <- function(X) {
+    if (anyNA(X)) {
+      col_mean <- colMeans(X_train, na.rm = TRUE)
+      for (j in which(colSums(is.na(X)) > 0L)) X[is.na(X[, j]), j] <- col_mean[j]
     }
+    X
   }
-  lp_holdout_case <- as.numeric(X_holdout %*% chosen_fit$beta +
-                                chosen_fit$intercept)
-  X_ctrl_full     <- t(orient_ctrl)
-  lp_ctrl_full    <- as.numeric(X_ctrl_full %*% chosen_fit$beta +
-                                chosen_fit$intercept)
-  holdout_auc <- auc_two_sample(lp_holdout_case, lp_ctrl_full)
+  lin_pred <- function(X) as.numeric(impute_train_mean(X) %*% chosen_fit$beta +
+                                     chosen_fit$intercept)
+  X_ctrl_full  <- t(orient_ctrl)
+  lp_ctrl_full <- lin_pred(X_ctrl_full)
+
+  lp_holdout_ctrl <- NULL
+  if (STRICT) {
+    # Held-out counts at the candidate events from the batch's original
+    # rMATS table (same event IDs as the stat rerun)
+    n_batch <- batch_clean[[as.character(row$batch_id)]]$n_total
+    b <- fread(batch_a5_out(row$batch_id),
+               select = c("ID", "IJC_SAMPLE_1", "SJC_SAMPLE_1"),
+               data.table = FALSE, showProgress = FALSE)
+    hit <- match(a5$ID[keep_idx], b$ID)
+    if (anyNA(hit)) stop("candidate events missing from the batch rMATS table")
+    b_ijc <- parse_counts(b$IJC_SAMPLE_1[hit], n_batch)
+    b_sjc <- parse_counts(b$SJC_SAMPLE_1[hit], n_batch)
+    col_of <- function(role) drawn_df$batch_idx0[drawn_df$role == role] + 1L
+    # The training cases' counts must match the stat rerun's
+    if (!identical(b_ijc[, col_of("case"), drop = FALSE],
+                   ijc_case[keep_idx, , drop = FALSE]))
+      stop("batch rMATS counts do not match the stat rerun for the training cases")
+    orient_ho <- function(role) {
+      bl <- bblogit_at_events(b_ijc[, col_of(role), drop = FALSE],
+                              b_sjc[, col_of(role), drop = FALSE])
+      t(sweep(sweep(bl, 1L, mu_ctrl, "-"), 1L, cand$direction, "*"))
+    }
+    lp_holdout_case <- lin_pred(orient_ho("holdout_case"))
+    lp_holdout_ctrl <- lin_pred(orient_ho("holdout_control"))
+    holdout_auc <- auc_two_sample(lp_holdout_case, lp_holdout_ctrl)
+  } else {
+    lp_holdout_case <- lin_pred(t(orient_case[, ho_case_idx, drop = FALSE]))
+    holdout_auc <- auc_two_sample(lp_holdout_case, lp_ctrl_full)
+  }
 
   saveRDS(list(
     config = list(batch_id = row$batch_id,
@@ -403,6 +471,7 @@ do_score_one <- function(row) {
     chosen_fit      = chosen_fit, mu_ctrl = mu_ctrl,
     preval_lp       = preval_lp,
     lp_holdout_case = lp_holdout_case,
+    lp_holdout_ctrl = lp_holdout_ctrl,
     lp_ctrl_full    = lp_ctrl_full,
     auc = c(train = train_auc, holdout = holdout_auc)
   ), file.path(out_dir, "null_lasso_result.rds"))
@@ -489,6 +558,10 @@ if (n_present > 0L) {
   cat(sprintf("  train  only : %d (%.2f%%)\n", n_tr_1, 100 * n_tr_1 / n_valid))
   cat(sprintf("  holdout only: %d (%.2f%%)\n", n_ho_1, 100 * n_ho_1 / n_valid))
   cat(sprintf("  BOTH        : %d (%.2f%%)\n", n_both, 100 * n_both / n_valid))
+  cat("\nMedian / 95th percentile:\n")
+  for (v in c("train_auc", "holdout_auc"))
+    cat(sprintf("  %-11s: %.3f / %.3f\n", v, median(agg[[v]], na.rm = TRUE),
+                quantile(agg[[v]], 0.95, na.rm = TRUE)))
 } else {
   n_missing_draws <- sum(!vapply(seq_len(N_PERMS), function(i)
     file.exists(perm_drawn_csv(manifest[i, ])), logical(1L)))

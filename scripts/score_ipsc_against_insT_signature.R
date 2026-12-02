@@ -1,26 +1,27 @@
 #!/usr/bin/env Rscript
 # score_ipsc_against_insT_signature.R
-# Apply the insT-only LASSO signature (K=6 A5SS events) to the iPSC rMATS
+# Apply the insT-only LASSO signature (strict feature selection, K=11 A5SS
+# events; airlock export 3852171732744273920) to the iPSC rMATS
 # output. Equivalent of score_ipsc_against_v4_signature.R for the insT model.
 #
 # Per export meta: mu_ctrl[j] is recomputed on the iPSC KOLF controls per DIV.
 # direction[j], beta[j], intercept come from the insT export unchanged.
 #
 # Inputs:
-#   data/splicing_signature/insT_stemIII_export/insT_signature_export.csv
-#   data/splicing_signature/insT_stemIII_export/insT_signature_export_meta.txt
+#   data/splicing_signature/strict_featsel_export/documents_20261105/insT_signature_export.csv
+#   data/splicing_signature/strict_featsel_export/documents_20261105/insT_signature_export_meta.txt
 #   data/splicing/div{1,5,9,14}/A5SS.MATS.JC.txt
 # Outputs:
-#   outputs/ipsc_insT_signature_scores.rds
+#   outputs/strict_featsel/ipsc_insT_signature_scores.rds
 #   stdout: headline metrics
 
 suppressPackageStartupMessages({
   library(dplyr); library(tidyr); library(readr); library(stringr); library(purrr)
 })
 
-SIG_CSV <- "data/splicing_signature/insT_stemIII_export/insT_signature_export.csv"
-META    <- "data/splicing_signature/insT_stemIII_export/insT_signature_export_meta.txt"
-OUT_RDS <- "outputs/ipsc_insT_signature_scores.rds"
+SIG_CSV <- "data/splicing_signature/strict_featsel_export/documents_20261105/insT_signature_export.csv"
+META    <- "data/splicing_signature/strict_featsel_export/documents_20261105/insT_signature_export_meta.txt"
+OUT_RDS <- "outputs/strict_featsel/ipsc_insT_signature_scores.rds"
 DIVS    <- c("div1", "div5", "div9", "div14")
 
 RENU_LABELS <- c("ReNU8", "ReNU11", "ReNU12")
@@ -210,7 +211,7 @@ res <- list(
     binom_p      = binom$p.value, binom_ci = binom$conf.int
   )
 )
-dir.create("outputs", showWarnings = FALSE)
+dir.create(dirname(OUT_RDS), recursive = TRUE, showWarnings = FALSE)
 saveRDS(res, OUT_RDS)
 
 cat("\n========================================================\n")

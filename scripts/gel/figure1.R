@@ -21,9 +21,10 @@
 #                    numerically in paragraph 1, not plotted.
 #                C — PCA of all samples (GEL + Nava, cases + controls) on
 #                    the PSI of the n_sig_shared events significant in both
-#                    cohorts (FDR < 0.05). Colour = cohort (Whole-Blood /
-#                    Lymphocytes); shape = triangle for cases, circle for
-#                    controls. Complete cases only (no imputation).
+#                    cohorts (FDR < 0.05). Fill = cohort (whole blood /
+#                    lymphocytes), black outline on every point;
+#                    shape = genotype group (control, n.64_65insT, other
+#                    T-loop, Stem III, other). Complete cases only.
 #                D — Delta-logit-PSI scatter (Whole-Blood vs Lymphocytes)
 #                    for all cases, A5SS events only, coloured by direction
 #                    concordance, with R^2 and n annotated.
@@ -152,6 +153,7 @@ PAL_CONC  <- "#1F3A93"  # Concordant      (deep navy, panel C — the signal)
 PAL_DISC  <- "#BBBBBB"  # Discordant      (light grey, panel C — the noise; recedes
                         #                  visually so the eye lands on concordance)
 PAL_CTRL  <- "#888888"  # Ctrl / coef bar (mid grey)
+INST_HGVS_C <- "n.64_65insT"   # panel C genotype group
 
 stopifnot("GEL  PSI matrix not found" = file.exists(GEL_PSI_PATH),
           "Nava PSI matrix not found" = file.exists(NAVA_PSI_PATH),
@@ -628,25 +630,30 @@ fit_sig <- euler(setNames(
 
 p_sig <- plot(fit_sig,
   fills      = list(fill = cohort_fills, alpha = 0.55),
-  labels     = list(font = 1, cex = 0.9),
+  labels     = list(font = 1, fontsize = 9),   # = TXT_PT (defined below)
   edges      = list(col = "grey20", lwd = 1),
-  quantities = list(type = "counts", cex = 0.75,
+  quantities = list(type = "counts", fontsize = 9,
                     labels = vapply(c(n_sig_gel_only, n_sig_nava_only, n_sig_shared),
                                     quantity_label, character(1L))))
 
 # ---- Shared publication theme (theme_classic: axis lines only, no grid) -----
-pub_theme <- theme_classic(base_size = 9) +
+# One text size for every panel (axis, legend, strip, in-panel labels); only
+# the panel tags are larger. geom_text sizes are in mm, hence TXT_PT / .pt.
+TXT_PT   <- 9
+TXT_GEOM <- TXT_PT / ggplot2::.pt
+pub_theme <- theme_classic(base_size = TXT_PT) +
   theme(panel.grid.minor = element_blank(),
         panel.grid.major = element_blank(),
         strip.background = element_blank(),
-        strip.text       = element_text(size = 9),
-        axis.text        = element_text(colour = "black", size = 9),
-        axis.title       = element_text(size = 9),
+        strip.text       = element_text(size = TXT_PT),
+        strip.clip       = "off",   # narrow facets (panel A "Other", panel C title) not cut off
+        axis.text        = element_text(colour = "black", size = TXT_PT),
+        axis.title       = element_text(size = TXT_PT),
         legend.position  = "top",
         legend.margin    = margin(0, 0, 0, 0),
         legend.box.margin= margin(-5, 0, -5, 0),
         legend.key.size  = unit(0.3, "cm"),
-        legend.text      = element_text(size = 9),
+        legend.text      = element_text(size = TXT_PT),
         plot.margin      = margin(4, 6, 4, 4))
 
 # HGVS + train/holdout split lookup -- authoritative, model-independent
@@ -685,71 +692,106 @@ stopifnot("Some cases missing HGVS from hgvs_lookup" = !anyNA(per_case$hgvs),
 
 # ---- 13b. Build panel C in memory (PCA on sig-in-both PSI) -----------------
 # PCA of all samples (GEL + Nava, cases + controls) on the PSI values of the
-# n_sig_shared events significant in both cohorts (FDR < 0.05). Colour =
-# cohort (Whole-Blood / Lymphocytes); shape = triangle for cases, circle for
-# controls. Restricted to complete cases (no imputation). Expect tissue (cohort)
-# to dominate PC1/PC2; cases should cluster with their own-cohort controls.
-{
-  gel_col_sig  <- gel$events$event_id [match(sig_shared, gel$events$event_key)]
-  nava_col_sig <- nava$events$event_id[match(sig_shared, nava$events$event_key)]
-  stopifnot("sig_shared->GEL  event_id map has NAs" = !anyNA(gel_col_sig),
-            "sig_shared->Nava event_id map has NAs" = !anyNA(nava_col_sig),
-            "GEL  psi col missing for sig_shared"   = all(gel_col_sig  %in% colnames(gel$psi)),
-            "Nava psi col missing for sig_shared"   = all(nava_col_sig %in% colnames(nava$psi)))
+# n_sig_shared events significant in both cohorts (FDR < 0.05). Fill =
+# cohort (panel A/B navy / teal), black outline on every point. Shape =
+# genotype group (control, n.64_65insT, other T-loop,
+# Stem III, other -- region from the HGVS nt position, same bounds as panel A).
+# Restricted to complete cases (no imputation). Expect tissue
+# (cohort) to dominate PC1/PC2; cases should cluster with their own-cohort
+# controls.
+GENO_LEVELS <- c("Control", "n.64_65insT", "Other T-loop", "Stem III", "Other")
+# Fillable shapes (21-25): fill = tissue, black outline on cases.
+GENO_SHAPES <- c(Control = 21L, `n.64_65insT` = 24L, `Other T-loop` = 22L,
+                 `Stem III` = 23L, Other = 25L)
+GENO_SIZES  <- c(Control = 2.0, `n.64_65insT` = 2.0, `Other T-loop` = 2.0,
+                 `Stem III` = 2.4, Other = 2.0)
+GENO_LINE   <- c(Control = "black", `n.64_65insT` = "black", `Other T-loop` = "black",
+                 `Stem III` = "black", Other = "black")
+GENO_ALPHA  <- c(Control = 0.8, `n.64_65insT` = 0.8, `Other T-loop` = 0.8,
+                 `Stem III` = 0.8, Other = 0.8)   # lets overlapping points show through
 
-  gel_psi_sig  <- gel$psi [, gel_col_sig,  drop = FALSE]
-  nava_psi_sig <- nava$psi[, nava_col_sig, drop = FALSE]
-  colnames(gel_psi_sig) <- colnames(nava_psi_sig) <- sig_shared
+make_pca_plot <- function(keys, panel_title, label) {
+  gel_col  <- gel$events$event_id [match(keys, gel$events$event_key)]
+  nava_col <- nava$events$event_id[match(keys, nava$events$event_key)]
+  stopifnot("PCA keys->GEL  event_id map has NAs" = !anyNA(gel_col),
+            "PCA keys->Nava event_id map has NAs" = !anyNA(nava_col),
+            "GEL  psi col missing for PCA keys"   = all(gel_col  %in% colnames(gel$psi)),
+            "Nava psi col missing for PCA keys"   = all(nava_col %in% colnames(nava$psi)))
 
-  pca_sig_mat <- rbind(gel_psi_sig, nava_psi_sig)
-  pca_sig_meta <- rbind(
+  gel_psi  <- gel$psi [, gel_col,  drop = FALSE]
+  nava_psi <- nava$psi[, nava_col, drop = FALSE]
+  colnames(gel_psi) <- colnames(nava_psi) <- keys
+
+  mat  <- rbind(gel_psi, nava_psi)
+  meta <- rbind(
     data.frame(sample_id = gel$samples$sample_id,  cohort = "GEL",
                group = gel$samples$group,  stringsAsFactors = FALSE),
     data.frame(sample_id = nava$samples$sample_id, cohort = "Nava",
                group = nava$samples$group, stringsAsFactors = FALSE))
-  stopifnot("PCA sig matrix / meta row mismatch" = nrow(pca_sig_mat) == nrow(pca_sig_meta))
+  stopifnot("PCA matrix / meta row mismatch" = nrow(mat) == nrow(meta))
 
-  keep_sig   <- colSums(is.na(pca_sig_mat)) == 0L
-  pca_sig_cc <- pca_sig_mat[, keep_sig, drop = FALSE]
-  v_sig      <- apply(pca_sig_cc, 2L, var)
-  pca_sig_cc <- pca_sig_cc[, v_sig > 0, drop = FALSE]
-  cat(sprintf("\nPanel C PCA: %d sig-in-both events; %d complete+nonzero-var after filtering\n",
-              length(sig_shared), ncol(pca_sig_cc)))
-  stopifnot("Too few complete sig-in-both events for PCA panel C" = ncol(pca_sig_cc) >= 10L)
+  keep <- colSums(is.na(mat)) == 0L
+  cc   <- mat[, keep, drop = FALSE]
+  cc   <- cc[, apply(cc, 2L, var) > 0, drop = FALSE]
+  cat(sprintf("\n%s PCA: %d events; %d complete+nonzero-var after filtering\n",
+              label, length(keys), ncol(cc)))
+  stopifnot("Too few complete events for PCA" = ncol(cc) >= 10L)
 
-  pca_sig      <- prcomp(pca_sig_cc, center = TRUE, scale. = FALSE)
-  pct_sig      <- 100 * pca_sig$sdev^2 / sum(pca_sig$sdev^2)
+  pca <- prcomp(cc, center = TRUE, scale. = FALSE)
+  pct <- 100 * pca$sdev^2 / sum(pca$sdev^2)
+  meta$PC1 <- pca$x[, 1L]
+  meta$PC2 <- pca$x[, 2L]
+  meta$cohort_lab <- factor(unname(COHORT_LABELS[meta$cohort]),
+                            levels = c(WB_LAB, LY_LAB))
 
-  pca_sig_meta$PC1        <- pca_sig$x[, 1L]
-  pca_sig_meta$PC2        <- pca_sig$x[, 2L]
-  pca_sig_meta$cohort_lab <- factor(unname(COHORT_LABELS[pca_sig_meta$cohort]),
-                                    levels = c(WB_LAB, LY_LAB))
-  pca_sig_meta$status     <- factor(ifelse(pca_sig_meta$group == "Case",
-                                           "ReNU", "Control"),
-                                    levels = c("Control", "ReNU"))
+  hgvs    <- unname(hgvs_lookup[meta$sample_id])
+  is_case <- meta$group == "Case"
+  stopifnot("PCA cases missing HGVS" = !anyNA(hgvs[is_case]))
+  hg  <- ifelse(is.na(hgvs), "", hgvs)
+  pos <- suppressWarnings(as.numeric(regmatches(hg, regexpr("[0-9]+|$", hg))))
+  meta$geno_group <- factor(ifelse(
+    !is_case, "Control",
+    ifelse(hgvs == INST_HGVS_C, "n.64_65insT",
+    ifelse(pos >= 63 & pos <= 70, "Other T-loop",
+    ifelse(pos >= 75 & pos <= 79, "Stem III", "Other")))),
+    levels = GENO_LEVELS)
+  stopifnot("PCA genotype group unassigned" = !anyNA(meta$geno_group))
+  cat(sprintf("%s genotype groups:\n", label))
+  print(table(meta$geno_group, meta$cohort))
+  # Draw order: controls, then n.64_65insT, then the rarer groups on top.
+  meta <- meta[order(as.integer(meta$geno_group)), ]
+  meta$panel_title <- panel_title
 
-  pca_sig_meta$panel_title <- sprintf("%d shared FDR < %.2f events",
-                                      n_sig_shared, FDR_THRESH)
-
-  fig1c <- ggplot(pca_sig_meta, aes(x = PC1, y = PC2,
-                                     colour = cohort_lab, shape = status)) +
-    geom_point(size = 1.8, alpha = 0.85, stroke = 0.5) +
-    scale_colour_manual(values = setNames(c(PAL_WB, PAL_LY),
-                                          c(WB_LAB, LY_LAB)),
-                        name = NULL) +
-    scale_shape_manual(values = c(Control = 16L, `ReNU` = 17L),
-                       name = NULL) +
+  ggplot(meta, aes(x = PC1, y = PC2)) +
+    geom_point(aes(fill = cohort_lab, shape = geno_group, size = geno_group,
+                   alpha = geno_group, colour = geno_group), stroke = 0.35) +
+    scale_fill_manual(values = setNames(c(PAL_WB, PAL_LY), c(WB_LAB, LY_LAB)),
+                      name = NULL) +
+    scale_colour_manual(values = GENO_LINE, guide = "none") +
+    scale_shape_manual(values = GENO_SHAPES, drop = FALSE, name = NULL) +
+    scale_size_manual(values = GENO_SIZES, drop = FALSE, name = NULL) +
+    scale_alpha_manual(values = GENO_ALPHA, drop = FALSE, name = NULL) +
+    guides(fill  = guide_legend(order = 1, override.aes = list(shape = 21L, size = 2.4,
+                                                              alpha = 1, colour = "black")),
+           shape = guide_legend(order = 2,
+                                override.aes = list(fill = "grey75", colour = "black")),
+           size  = guide_legend(order = 2),
+           alpha = guide_legend(order = 2)) +
     facet_wrap(~ panel_title) +
-    labs(x = sprintf("PC1 (%.1f%%)", pct_sig[1L]),
-         y = sprintf("PC2 (%.1f%%)", pct_sig[2L])) +
+    labs(x = sprintf("PC1 (%.1f%%)", pct[1L]),
+         y = sprintf("PC2 (%.1f%%)", pct[2L])) +
     pub_theme +
-    theme(legend.position = "right",
-          legend.key.size = unit(3, "mm"),
-          legend.text     = element_text(size = 9),
-          # Bottom margin to align with panel D's bottom legend (~18pt);
-          # top margin no longer needed now that C has its own strip.
-          plot.margin     = margin(4, 4, 18, 4))
+    theme(legend.position  = "right",
+          legend.key.size  = unit(3, "mm"),
+          legend.text      = element_text(size = TXT_PT),
+          legend.spacing.y = unit(1, "mm"),
+          plot.margin      = margin(4, 4, 4, 4))
 }
+
+fig1c <- make_pca_plot(sig_shared,
+                       sprintf("%d shared FDR < %.2f events", n_sig_shared, FDR_THRESH),
+                       "Panel C")
+
 
 # ---- 13c. Per-event-type Delta-logit-PSI agreement (stats only, not plotted) -
 # Per-event-type correlation of Delta-logit-PSI (Whole-Blood vs Lymphocytes)
@@ -873,7 +915,7 @@ sigmoid <- function(z) 1 / (1 + exp(-z))
                   colour = "grey40", linewidth = 0.3) +
       geom_point(aes(colour = concordant), size = 1.0, alpha = 0.8) +
       geom_text(data = pd_ann, aes(x = -Inf, y = Inf, label = label),
-                hjust = -0.1, vjust = 1.2, size = 2.4, colour = "black",
+                hjust = -0.1, vjust = 1.2, size = TXT_GEOM, colour = "black",
                 lineheight = 0.9, inherit.aes = FALSE) +
       scale_colour_manual(
         values = c(`TRUE` = "#444444", `FALSE` = PAL_DISC),
@@ -884,9 +926,9 @@ sigmoid <- function(z) 1 / (1 + exp(-z))
       labs(x = sprintf("delta logit-PSI (%s)", WB_LAB),
            y = sprintf("delta logit-PSI (%s)", LY_LAB)) +
       pub_theme +
-      theme(legend.position  = "bottom",
+      theme(legend.position  = "right",
             legend.key.size  = unit(3, "mm"),
-            legend.text      = element_text(size = 9))
+            legend.text      = element_text(size = TXT_PT))
   }
 
   # ---- 13a. Panel A: bar plot of RNU4-2 variant carriers by HGVS ----------
@@ -936,7 +978,7 @@ sigmoid <- function(z) 1 / (1 + exp(-z))
   fig1a <- ggplot(bar_counts, aes(x = hgvs, y = n, fill = cohort_lab)) +
     geom_col(position = "stack", width = 0.7) +
     geom_text(data = bar_totals, aes(x = hgvs, y = n, label = n),
-              inherit.aes = FALSE, vjust = -0.3, size = 2.8) +
+              inherit.aes = FALSE, vjust = -0.3, size = TXT_GEOM) +
     facet_grid(~ region_lab, scales = "free_x", space = "free_x") +
     scale_fill_manual(values = setNames(c(PAL_WB, PAL_LY), c(WB_LAB, LY_LAB)),
                       name = NULL) +
@@ -947,8 +989,8 @@ sigmoid <- function(z) 1 / (1 + exp(-z))
     pub_theme +
     theme(legend.position    = "bottom",
           legend.key.size    = unit(3, "mm"),
-          legend.text        = element_text(size = 9),
-          axis.text.x        = element_text(angle = 45, hjust = 1, size = 7),
+          legend.text        = element_text(size = TXT_PT),
+          axis.text.x        = element_text(angle = 45, hjust = 1, size = TXT_PT),
           panel.grid.major   = element_blank(),
           panel.grid.minor   = element_blank(),
           plot.margin        = margin(4, 6, 4, 4))

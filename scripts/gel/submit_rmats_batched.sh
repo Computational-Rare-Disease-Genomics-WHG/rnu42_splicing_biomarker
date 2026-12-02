@@ -30,7 +30,7 @@
 #   BATCH_OFFSET=$(ls -d outputs/rmats_controls/batch_* | sed 's|.*batch_||' | sort -n | tail -1) \
 #   bash scripts/gel/submit_rmats_batched.sh
 #
-# After all batches complete, combine outputs with scripts/gel/combine_rmats_batches_cand_pool.R
+# After all batches complete, extract the signature events with scripts/gel/strict_featsel_extract_6k.R
 
 set -eo pipefail
 
@@ -164,5 +164,5 @@ echo "Monitor prep:  bjobs -J 'rmats_prep_b*'"
 echo "Monitor post:  bjobs -J 'rmats_post_b*'"
 echo "Failed jobs:   bjobs -J 'rmats_prep_b*' | grep EXIT"
 echo ""
-echo "After all post jobs complete, combine outputs with:"
-echo "  Rscript scripts/gel/combine_rmats_batches_cand_pool.R"
+echo "After all post jobs complete, extract the signature events with:"
+echo "  pixi run Rscript scripts/gel/strict_featsel_extract_6k.R"

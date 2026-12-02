@@ -3,7 +3,7 @@
 # Run get_control_manifest.py on the GEL HPC.
 #
 # Setup (run once before using this script):
-#   ssh rdawes@doublehelix.helix.prod.aws.gel.ac
+#   ssh <username>@doublehelix.helix.prod.aws.gel.ac
 #   cd /re_gecip/machine_learning/CRDG_Shared/renu_splicing_signature
 #
 # Then run: bash scripts/gel/run_get_control_manifest.sh

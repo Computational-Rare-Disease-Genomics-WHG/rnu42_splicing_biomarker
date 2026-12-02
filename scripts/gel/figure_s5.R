@@ -8,26 +8,27 @@
 # figure3.R's (excluded-from-final-layout) CINP panel.
 #
 #   Panel A -- insT signature genes, excluding STX16 and RPS15A (both
-#              already in figure2.R Panel D): CTDSP2, PTBP3, MAP4K4, TOP1.
-#              WB control vs WB n.64_65insT.
-#   Panel B -- Stem III-only signature genes (excludes MAP4K4/TOP1, shared
-#              with insT and already shown in Panel A): GNB1, KMT2C, CBFB,
-#              CINP. WB control vs Stem III case.
+#              already in figure2.R Panel D). WB control vs WB n.64_65insT.
+#   Panel B -- all Stem III signature genes (a gene shared with the insT
+#              signature appears in both panels). WB control vs
+#              Stem III case.
+# Genes are read from the signature RDS files (selected_idx), ordered by
+# LASSO coefficient.
 #
 # Wilcoxon (Mann-Whitney U) p-values shown per gene, BH-adjusted jointly
-# within each panel (4 tests in A, 4 in B) -- same convention as
+# within each panel (one test per gene) -- same convention as
 # figure_s6.R's per-site tests.
 #
 # Inputs:
-#   outputs/loo_results_insT_lasso.rds
-#   outputs/loo_results_stemIII_lasso.rds
+#   outputs/strict_featsel/loo_results_insT_lasso_strict.rds
+#   outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds
 #   outputs/psi_matrix.rds
-#   outputs/a5ss_candidate_full_table.csv   (ANNOT_CSV; gene_symbol -> ensg)
+#   outputs/strict_featsel/a5ss_candidate_table_insT.csv   (ANNOT_CSV; gene_symbol -> ensg)
 #   data/salmon_quant_paths.csv             (platekey -> salmon quant path)
 #
 # Outputs:
-#   outputs/figures/figure_s5.pdf
-#   outputs/figure_s5_summary.rds   (gene, group ns, MWU p-values; airlock-safe)
+#   outputs/strict_featsel/figures/figure_s5.pdf
+#   outputs/strict_featsel/figure_s5_summary.rds   (gene, group ns, MWU p-values; airlock-safe)
 #
 # DATA PROTECTION: TPM values are GEL-derived. Gene names here are already
 # public (part of the frozen insT/stemIII signatures) but treat the PDF +
@@ -60,15 +61,15 @@ suppressPackageStartupMessages({
 })
 
 # ---- 1. Config --------------------------------------------------------------
-INST_LOO_PATH    <- Sys.getenv("INST_LOO_RDS",    "outputs/loo_results_insT_lasso.rds")
-STEMIII_LOO_PATH <- Sys.getenv("STEMIII_LOO_RDS", "outputs/loo_results_stemIII_lasso.rds")
+INST_LOO_PATH    <- Sys.getenv("INST_LOO_RDS",    "outputs/strict_featsel/loo_results_insT_lasso_strict.rds")
+STEMIII_LOO_PATH <- Sys.getenv("STEMIII_LOO_RDS", "outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds")
 GEL_PSI_PATH     <- Sys.getenv("GEL_PSI",         "outputs/psi_matrix.rds")
-ANNOT_PATH       <- Sys.getenv("ANNOT_CSV",       "outputs/a5ss_candidate_full_table.csv")
+ANNOT_PATH       <- Sys.getenv("ANNOT_CSV",       "outputs/strict_featsel/a5ss_candidate_table_insT.csv")
 QUANT_PATHS_CSV  <- Sys.getenv("QUANT_PATHS",     "data/salmon_quant_paths.csv")
 
-OUT_DIR_FIG <- "outputs/figures"
+OUT_DIR_FIG <- "outputs/strict_featsel/figures"
 OUT_FIG_S3  <- file.path(OUT_DIR_FIG, "figure_s5.pdf")
-OUT_SUMMARY <- "outputs/figure_s5_summary.rds"
+OUT_SUMMARY <- "outputs/strict_featsel/figure_s5_summary.rds"
 dir.create(OUT_DIR_FIG, recursive = TRUE, showWarnings = FALSE)
 
 stopifnot(
@@ -83,15 +84,20 @@ PAL_CTRL    <- "#888888"
 PAL_TLOOP   <- "#D55E00"   # insT / T-loop colour (matches figure2.R/figure3.R)
 PAL_STEMIII <- "#F4A582"   # Stem III colour (matches figure2.R/figure3.R)
 
-pub_theme <- theme_classic(base_size = 9) +
+# ---- Text size: one size for all text in every panel (except panel tags) ----
+# Matches figure2.R/figure3.R. geom_text/annotate sizes are in mm, hence / .pt.
+TXT_PT   <- 7
+TXT_GEOM <- TXT_PT / ggplot2::.pt
+
+pub_theme <- theme_classic(base_size = TXT_PT) +
   theme(panel.grid.minor = element_blank(),
         strip.background = element_blank(),
-        strip.text       = element_text(size = 9, face = "bold"),
-        axis.text        = element_text(size = 9),
-        axis.title       = element_text(size = 9),
-        plot.title       = element_text(size = 9),
-        legend.title     = element_text(size = 9),
-        legend.text      = element_text(size = 9),
+        strip.text       = element_text(size = TXT_PT, face = "plain"),
+        axis.text        = element_text(size = TXT_PT),
+        axis.title       = element_text(size = TXT_PT),
+        plot.title       = element_text(size = TXT_PT),
+        legend.title     = element_text(size = TXT_PT),
+        legend.text      = element_text(size = TXT_PT),
         plot.margin      = margin(2, 2, 2, 2))
 
 mm_to_in <- function(mm) mm / 25.4
@@ -117,8 +123,9 @@ gel_insT_ho_ids    <- ins$ho_scores$gel$sample_id
 gel_insT_all_ids   <- c(gel_insT_train_ids, gel_insT_ho_ids)
 
 s3 <- readRDS(STEMIII_LOO_PATH)
-stopifnot(all(c("sample_ids_train", "cohort_train", "y_train") %in% names(s3)))
-gel_stemIII_ids <- s3$sample_ids_train[s3$cohort_train == "GEL" & s3$y_train == 1L]
+stopifnot(all(c("sample_ids_train", "cohort_train", "y_train", "ho_scores") %in% names(s3)))
+gel_stemIII_ids <- c(s3$sample_ids_train[s3$cohort_train == "GEL" & s3$y_train == 1L],
+                     s3$ho_scores$gel$sample_id)
 
 cat(sprintf("GEL controls: %d | insT cases: %d (train=%d, holdout=%d) | Stem III cases: %d\n",
             length(gel_ctrl_ids), length(gel_insT_all_ids),
@@ -128,7 +135,10 @@ cat(sprintf("GEL controls: %d | insT cases: %d (train=%d, holdout=%d) | Stem III
 # =============================================================================
 # 3. Gene -> ENSG lookup (from the candidate annotation table)
 # =============================================================================
-annot <- read.csv(ANNOT_PATH, stringsAsFactors = FALSE)
+# One table per pool; insT genes are looked up in the insT table, stem-III
+# genes in the stem-III table
+annot <- rbind(read.csv(ANNOT_PATH, stringsAsFactors = FALSE),
+               read.csv(sub("_insT\\.csv$", "_stemIII.csv", ANNOT_PATH), stringsAsFactors = FALSE))
 stopifnot(all(c("gene_symbol", "ensg", "is_insT_Tloop_signature",
                "is_stemIII_signature") %in% names(annot)))
 
@@ -140,8 +150,16 @@ lookup_ensg <- function(gene, sig_col) {
   rows$ensg[1L]
 }
 
-insT_genes    <- c("CTDSP2", "PTBP3", "MAP4K4", "TOP1")   # excludes STX16, RPS15A (figure2.R)
-stemIII_genes <- c("GNB1", "KMT2C", "CBFB", "CINP")                # excludes MAP4K4/TOP1 (Panel A), STX16 n/a
+sig_genes <- function(x) {
+  idx <- x$selected_idx
+  x$a5ss_cand$GeneSymbol[idx][order(-x$fit_at_1se$beta[idx])]
+}
+FIG2_PANEL_D_GENES <- c("STX16", "RPS15A")   # shown in figure2.R Panel D
+insT_genes    <- setdiff(sig_genes(ins), FIG2_PANEL_D_GENES)
+stemIII_genes <- sig_genes(s3)   # all Stem III genes, incl. any shared with insT
+stopifnot(length(insT_genes) > 0L, length(stemIII_genes) > 0L)
+cat("Panel A genes:", paste(insT_genes, collapse = ", "), "\n")
+cat("Panel B genes:", paste(stemIII_genes, collapse = ", "), "\n")
 
 insT_ensg    <- setNames(vapply(insT_genes,    lookup_ensg, character(1L), sig_col = "is_insT_Tloop_signature"),  insT_genes)
 stemIII_ensg <- setNames(vapply(stemIII_genes, lookup_ensg, character(1L), sig_col = "is_stemIII_signature"),     stemIII_genes)
@@ -218,14 +236,15 @@ plot_gene_panel <- function(res, p_display, show_stats = TRUE) {
                     colour = "grey30", linewidth = 0.35),
            annotate("text", x = 1.5, y = y_annot * 1.02,
                     label = format_p_sci(p_display),
-                    parse = TRUE, size = 2.4, colour = "grey20", hjust = 0.5))
+                    parse = TRUE, size = TXT_GEOM, colour = "grey20", hjust = 0.5))
      else NULL) +
     scale_colour_manual(values = pal, guide = "none") +
     labs(x = NULL, y = "TPM",
         title = bquote(italic(.(res$gene)))) +
     pub_theme +
-    theme(plot.title = element_text(size = 9, hjust = 0.5, face = "italic"),
-          axis.text.x = element_text(angle = 45, hjust = 1))
+    theme(plot.title = element_text(size = TXT_PT, hjust = 0.5, face = "italic"),
+          axis.text.x = element_text(angle = 45, hjust = 1),
+          plot.margin = margin(2, 10, 2, 10))   # side padding keeps each plot narrow
 }
 
 # =============================================================================
@@ -239,12 +258,11 @@ panelA_p_adj <- p.adjust(panelA_p_raw, method = "BH")
 cat(sprintf("Panel A BH-adjusted p: %s\n",
             paste(sprintf("%s=%.3e", insT_genes, panelA_p_adj), collapse = ", ")))
 panelA_plots <- Map(plot_gene_panel, panelA_res, panelA_p_adj)
-panelA <- wrap_plots(panelA_plots, nrow = 1)
 
 # =============================================================================
-# 6. Panel B -- Stem III-only signature genes
+# 6. Panel B -- all Stem III signature genes
 # =============================================================================
-cat("\n=== Panel B: Stem III-only signature genes ===\n")
+cat("\n=== Panel B: Stem III signature genes ===\n")
 panelB_res <- lapply(stemIII_genes, function(g)
   make_gene_panel(g, stemIII_ensg[[g]], gel_stemIII_ids, "Stem III case", PAL_STEMIII))
 panelB_p_raw <- vapply(panelB_res, `[[`, numeric(1L), "p_value")
@@ -253,20 +271,22 @@ cat(sprintf("Panel B BH-adjusted p: %s\n",
             paste(sprintf("%s=%.3e", stemIII_genes, panelB_p_adj), collapse = ", ")))
 panelB_plots <- Map(function(res, p) plot_gene_panel(res, p, show_stats = FALSE),
                     panelB_res, panelB_p_adj)
-panelB <- wrap_plots(panelB_plots, nrow = 1)
 
 # =============================================================================
 # 7. Combine + write PDF (Genome Medicine: max 170mm wide, max 225mm tall)
 # =============================================================================
-# wrap_elements() treats each row of small multiples as a single opaque
-# grob so the tag anchors to the row's own top-left corner -- tagging the
-# wrap_plots() composite directly (without wrap_elements) tags one of the
-# INNER sub-plots instead (the last one added), landing the label over
-# the rightmost gene rather than the row as a whole.
-fig_s3 <- (patchwork::wrap_elements(panelA) + labs(tag = "A")) /
-          (patchwork::wrap_elements(panelB) + labs(tag = "B"))
+# One 3-column grid for both panels, so every column lines up from top to
+# bottom. Each panel starts on a new row (its last row padded with spacers);
+# the panel letter is the tag of the panel's first gene plot.
+N_COL <- 3L
+pad_row <- function(plots) c(plots, rep(list(plot_spacer()), (-length(plots)) %% N_COL))
+panelA_plots[[1]] <- panelA_plots[[1]] + labs(tag = "A")
+panelB_plots[[1]] <- panelB_plots[[1]] + labs(tag = "B")
+grid_plots <- c(pad_row(panelA_plots), pad_row(panelB_plots))
+n_rows <- length(grid_plots) / N_COL
+fig_s3 <- wrap_plots(grid_plots, ncol = N_COL)
 
-pdf(OUT_FIG_S3, width = mm_to_in(170), height = mm_to_in(140))
+pdf(OUT_FIG_S3, width = mm_to_in(170), height = mm_to_in(min(225, 45 * n_rows)))
 print(fig_s3 & theme(plot.tag = element_text(size = 14, face = "bold"),
                      plot.tag.position = "topleft"))
 dev.off()

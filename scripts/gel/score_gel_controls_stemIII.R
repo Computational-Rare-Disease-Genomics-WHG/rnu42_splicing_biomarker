@@ -4,7 +4,7 @@
 # Apply the Stem-III-specific LASSO signature to the ~6k GEL whole-blood
 # control cohort. Analogous to score_gel_controls_insT.R.
 #
-# Score formula (matches loo_evaluate_stemIII_lasso.R exactly):
+# Score formula (matches the fit in strict_featsel_stemIII_lasso.R exactly):
 #   bb_logit(ijc, sjc) = log( ((ijc+0.5) / (ijc+sjc+1)) /
 #                              (1 - (ijc+0.5) / (ijc+sjc+1)) )
 #   feature_ij = direction_j * (bb_logit_ij - mu_ctrl_GEL_j)
@@ -15,9 +15,9 @@
 # Run from workspace root: Rscript scripts/gel/score_gel_controls_stemIII.R
 #
 # Inputs:
-#   outputs/loo_results_stemIII_lasso.rds    - selected sites + gel_ctrl_means
-#   outputs/gel_controls_psi_cand_pool.rds   - 6k matrix for full candidate pool
-#                                             (build via combine_rmats_batches_cand_pool.R)
+#   outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds    - selected sites + gel_ctrl_means
+#   outputs/strict_featsel/gel_controls_psi_strict_pool.rds   - 6k matrix for full candidate pool
+#                                             (build via strict_featsel_extract_6k.R)
 #   outputs/psi_matrix.rds                   - dev cohort PSI/IJC/SJC
 #   data/control_manifest.csv
 #   data/rmats/inputs/renu_11_cases_paths.txt
@@ -27,9 +27,9 @@
 #   data/renu_highdepth_case_path.txt        - optional
 #
 # Outputs (subject to GEL airlock):
-#   outputs/gel_controls_stemIII_robustness.pdf
-#   outputs/gel_controls_stemIII_robustness.rds
-#   outputs/top_ctrl_stemIII.csv
+#   outputs/strict_featsel/gel_controls_stemIII_robustness.pdf
+#   outputs/strict_featsel/gel_controls_stemIII_robustness.rds
+#   outputs/strict_featsel/top_ctrl_stemIII.csv
 #
 # DATA PROTECTION: stemIII selected event identifiers + directions are GEL-
 # protected. The PDF uses anonymous FP-N labels.
@@ -54,8 +54,8 @@ suppressPackageStartupMessages({
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------
-STEMIII_RDS    <- "outputs/loo_results_stemIII_lasso.rds"
-CTRL_MAT       <- "outputs/gel_controls_psi_cand_pool.rds"
+STEMIII_RDS    <- "outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds"
+CTRL_MAT       <- "outputs/strict_featsel/gel_controls_psi_strict_pool.rds"
 DEV_PSI        <- "outputs/psi_matrix.rds"
 MANIFEST       <- "data/control_manifest.csv"
 DEV_CASE_BAMS  <- "data/rmats/inputs/renu_11_cases_paths.txt"
@@ -63,9 +63,9 @@ DEV_CTRL_BAMS  <- "data/rmats/inputs/renu_11_cases_control_paths.txt"
 HD_CASE_FILE   <- "data/renu_highdepth_case_path.txt"
 NDD_FILE       <- "data/ndd_carriers.csv"
 BIALLELIC_FILE <- "data/biallelic_rnu42_platekeys.txt"
-OUT_PDF        <- "outputs/gel_controls_stemIII_robustness.pdf"
-OUT_RDS        <- "outputs/gel_controls_stemIII_robustness.rds"
-TOP_CSV        <- "outputs/top_ctrl_stemIII.csv"
+OUT_PDF        <- "outputs/strict_featsel/gel_controls_stemIII_robustness.pdf"
+OUT_RDS        <- "outputs/strict_featsel/gel_controls_stemIII_robustness.rds"
+TOP_CSV        <- "outputs/strict_featsel/top_ctrl_stemIII.csv"
 
 SCORE_PARITY_TOL <- 1e-6
 
@@ -138,15 +138,18 @@ stopifnot(
 )
 message("stemIII-LASSO: K=", K_sel, " selected events")
 
-# Identify GEL Stem III case positional IDs (training only -- no holdout)
+# Identify GEL Stem III case positional IDs (train + holdout)
 stopifnot(
   "stemIII RDS missing sample_ids_train" = "sample_ids_train" %in% names(sIII),
   "stemIII RDS missing cohort_train"     = "cohort_train"     %in% names(sIII),
   "stemIII RDS missing y_train"          = "y_train"          %in% names(sIII)
 )
-gel_sIII_ids <- sIII$sample_ids_train[sIII$cohort_train == "GEL" &
-                                       sIII$y_train == 1L]
-message("Stem III GEL cases (training): ", length(gel_sIII_ids))
+gel_sIII_train_ids <- sIII$sample_ids_train[sIII$cohort_train == "GEL" &
+                                             sIII$y_train == 1L]
+gel_sIII_ho_ids    <- sIII$ho_scores$gel$sample_id
+gel_sIII_ids       <- c(gel_sIII_train_ids, gel_sIII_ho_ids)
+message("Stem III GEL cases: ", length(gel_sIII_ids),
+        " (train=", length(gel_sIII_train_ids), ", holdout=", length(gel_sIII_ho_ids), ")")
 
 # --------------------------------------------------------------------------
 # Load 6k pool matrix + dev matrix + manifest
@@ -156,7 +159,7 @@ dev      <- readRDS(DEV_PSI)
 manifest <- read.csv(MANIFEST, stringsAsFactors = FALSE)
 
 stopifnot(
-  "6k matrix missing $psi/$ijc/$sjc - run combine_rmats_batches_cand_pool.R" =
+  "6k matrix missing $psi/$ijc/$sjc - run strict_featsel_extract_6k.R" =
     all(c("psi", "ijc", "sjc", "samples", "events") %in% names(ctrl)),
   "Dev matrix missing $ijc/$sjc - rebuild via build_psi_matrix.R" =
     all(c("ijc", "sjc") %in% names(dev))
@@ -167,7 +170,7 @@ if (length(events_missing) > 0L) {
   stop("6k pool matrix is missing ", length(events_missing),
        " stemIII-selected event(s).\n  Missing: ",
        paste(events_missing, collapse = "; "),
-       "\n  Re-run combine_rmats_batches_cand_pool.R.")
+       "\n  Re-run strict_featsel_extract_6k.R (after strict_featsel_stemIII_lasso.R).")
 }
 message("All ", K_sel, " selected events present in 6k pool matrix")
 
@@ -190,7 +193,7 @@ if ("gel_score" %in% names(sIII)) {
   if (parity_diff > SCORE_PARITY_TOL) {
     warning("Dev scores recomputed here drift from sIII$gel_score by >", SCORE_PARITY_TOL,
             ". Likely cause: psi_matrix.rds rebuilt after stemIII RDS. ",
-            "Re-run loo_evaluate_stemIII_lasso.R before this script.")
+            "Re-run strict_featsel_stemIII_lasso.R before this script.")
   }
 } else {
   parity_diff <- NA_real_
@@ -273,6 +276,22 @@ ctrl$samples <- ctrl$samples[keep_rows, , drop = FALSE]
 ctrl_scores  <- ctrl_scores_all[keep_rows, , drop = FALSE]
 ctrl_prob    <- ctrl_prob_all[keep_rows]
 message("After dedup: ", nrow(ctrl_scores), " 6k samples scored")
+
+# One platekey per participant (some have two RNA samples): keep the one with
+# the most mapped unique reads
+stopifnot("Manifest missing participant_id / mapped_unique_reads" =
+            all(c("participant_id", "mapped_unique_reads") %in% names(manifest)))
+m_idx <- match(rownames(ctrl_bblogit), sub("\\.bam$", "", basename(manifest$file_path)))
+stopifnot("6k samples missing from manifest" = !anyNA(m_idx))
+pid   <- manifest$participant_id[m_idx]
+ord   <- order(pid, -manifest$mapped_unique_reads[m_idx])
+keep_rows    <- !rownames(ctrl_bblogit) %in% rownames(ctrl_bblogit)[ord][duplicated(pid[ord])]
+ctrl_bblogit <- ctrl_bblogit[keep_rows, , drop = FALSE]
+ctrl$samples <- ctrl$samples[keep_rows, , drop = FALSE]
+ctrl_scores  <- ctrl_scores[keep_rows, , drop = FALSE]
+ctrl_prob    <- ctrl_prob[keep_rows]
+message("After one-sample-per-participant: ", nrow(ctrl_scores), " 6k samples (",
+        sum(!keep_rows), " duplicate-participant platekeys dropped)")
 
 # --------------------------------------------------------------------------
 # Build dev_scores for plotting using recomputed scores

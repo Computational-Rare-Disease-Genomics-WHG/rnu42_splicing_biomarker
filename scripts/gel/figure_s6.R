@@ -25,23 +25,26 @@
 #             across combinations at that k.
 #
 # Inputs:
-#   outputs/loo_results_insT_lasso.rds  (a5ss_cand, selected_idx,
+#   outputs/strict_featsel/loo_results_insT_lasso_strict.rds  (a5ss_cand, selected_idx,
 #                                        gel_ctrl_means, fit_at_1se,
 #                                        sample_ids_train, cohort_train,
 #                                        y_train, ho_scores)
-#   outputs/gel_controls_psi_cand_pool.rds  (6k whole-blood with $psi/$ijc/$sjc
+#   outputs/strict_featsel/gel_controls_psi_strict_pool.rds  (6k whole-blood with $psi/$ijc/$sjc
 #                                            for all 483 concordant A5SS events)
 #   outputs/psi_matrix.rds              (dev cohort PSI/IJC/SJC)
+#   outputs/strict_featsel/gel_controls_insT_robustness.rds  (unmatched control set, ctrl_prob_hist)
 #   data/biallelic_rnu42_platekeys.txt  (optional)
 #   data/renu_highdepth_case_path.txt   (optional)
 #   data/rmats/inputs/renu_11_cases_paths.txt
 #   data/rmats/inputs/renu_11_cases_control_paths.txt
 #
 # Outputs:
-#   outputs/figures/figure_s6.pdf
-#   outputs/figure_s6_summary.rds
+#   outputs/strict_featsel/figures/figure_s6.pdf
+#   outputs/strict_featsel/figure_s6_summary.rds
 #
-# Run from workspace root: pixi run Rscript scripts/gel/figure_s6.R
+# Run from workspace root: pixi run Rscript scripts/gel/figure_s6.R [insT|stemIII]
+#   insT (default) -> figure_s6.pdf; stemIII -> figure_sx_stemIII.pdf (same
+#   panels for the Stem III signature, GEL Stem III carriers as cases)
 #
 # DATA PROTECTION: 6k cohort orient values are GEL-protected. Airlock the
 # PDF + summary RDS for paper figure use.
@@ -87,8 +90,14 @@ suppressPackageStartupMessages({
 })
 
 # ---- Configuration ----------------------------------------------------------
-LOO_PATH      <- Sys.getenv("LOO_RDS",  "outputs/loo_results_insT_lasso.rds")
-CTRL_MAT_PATH <- Sys.getenv("CTRL_MAT", "outputs/gel_controls_psi_cand_pool.rds")
+SIG <- commandArgs(trailingOnly = TRUE)[1]
+if (is.na(SIG)) SIG <- "insT"
+stopifnot("Usage: figure_s6.R [insT|stemIII]" = SIG %in% c("insT", "stemIII"))
+SIG_LAB <- if (SIG == "insT") "insT" else "Stem III"
+LOO_PATH <- switch(SIG,
+  insT    = "outputs/strict_featsel/loo_results_insT_lasso_strict.rds",
+  stemIII = "outputs/strict_featsel/loo_results_stemIII_lasso_strict.rds")
+CTRL_MAT_PATH <- Sys.getenv("CTRL_MAT", "outputs/strict_featsel/gel_controls_psi_strict_pool.rds")
 DEV_PSI_PATH  <- Sys.getenv("DEV_PSI",  "outputs/psi_matrix.rds")
 BIALLELIC_FILE<- Sys.getenv("BIALLELIC_FILE",
                             "data/biallelic_rnu42_platekeys.txt")
@@ -99,9 +108,10 @@ DEV_CASE_BAMS <- Sys.getenv("DEV_CASE_BAMS",
 DEV_CTRL_BAMS <- Sys.getenv("DEV_CTRL_BAMS",
                             "data/rmats/inputs/renu_11_cases_control_paths.txt")
 
-OUT_DIR_FIG <- "outputs/figures"
-OUT_FIG_S4  <- file.path(OUT_DIR_FIG, "figure_s6.pdf")
-OUT_SUMMARY <- "outputs/figure_s6_summary.rds"
+OUT_DIR_FIG <- "outputs/strict_featsel/figures"
+OUT_STEM    <- if (SIG == "insT") "figure_s6" else paste0("figure_sx_", SIG)
+OUT_FIG_S4  <- file.path(OUT_DIR_FIG, paste0(OUT_STEM, ".pdf"))
+OUT_SUMMARY <- file.path("outputs/strict_featsel", paste0(OUT_STEM, "_summary.rds"))
 
 # Paper figure palette (mirrors figure1.R; set 2026-04-29).
 PAL_WB        <- "#2C5AA0"  # Whole-Blood navy
@@ -110,9 +120,9 @@ PAL_CTRL      <- "#888888"  # Ctrl grey
 WB_LAB        <- "whole blood"
 LY_LAB        <- "lymphocytes"
 DEV_CTRL_LAB  <- "Dev control"
-DEV_CASE_LAB  <- "Dev insT case"
+DEV_CASE_LAB  <- paste("Dev", SIG_LAB, "case")
 
-stopifnot("insT LASSO LOO RDS not found"  = file.exists(LOO_PATH),
+stopifnot("LASSO LOO RDS not found"       = file.exists(LOO_PATH),
           "6k pool matrix not found"     = file.exists(CTRL_MAT_PATH),
           "Dev PSI matrix not found"     = file.exists(DEV_PSI_PATH))
 dir.create(OUT_DIR_FIG, recursive = TRUE, showWarnings = FALSE)
@@ -141,6 +151,17 @@ format_p_sci_s2 <- function(p) {
   mant_r <- round(p / 10^exp10, 1)
   if (mant_r >= 10) { mant_r <- mant_r / 10; exp10 <- exp10 + 1 }
   sprintf("p == %.1f %%*%% 10^%d", mant_r, exp10)
+}
+# Compact form for the narrow per-site facets of panel A: no "p =" prefix
+# (the legend says these are BH-adjusted p-values) and one significant
+# figure below 0.001, so each label fits within its ~14 mm facet.
+format_p_compact_s6 <- function(p) {
+  if (is.na(p)) return("\"ns\"")
+  if (p >= 0.001) return(sprintf("\"%.3f\"", p))
+  exp10 <- floor(log10(p))
+  mant  <- round(p / 10^exp10)
+  if (mant >= 10) { mant <- 1; exp10 <- exp10 + 1 }
+  sprintf("%d %%*%% 10^%d", mant, exp10)
 }
 
 bb_logit <- function(ijc, sjc) {
@@ -174,7 +195,7 @@ read_bam_list <- function(path) {
 }
 
 # ---- Load inputs ------------------------------------------------------------
-cat("Loading insT LASSO LOO RDS: ", LOO_PATH,      "\n", sep = "")
+cat("Signature: ", SIG_LAB, "\nLoading LASSO LOO RDS: ", LOO_PATH, "\n", sep = "")
 ins <- readRDS(LOO_PATH)
 cat("Loading 6k pool matrix:     ", CTRL_MAT_PATH, "\n", sep = "")
 ctrl <- readRDS(CTRL_MAT_PATH)
@@ -182,10 +203,10 @@ cat("Loading dev PSI:             ", DEV_PSI_PATH,  "\n", sep = "")
 dev <- readRDS(DEV_PSI_PATH)
 
 stopifnot(
-  "insT RDS missing required fields" =
+  "LASSO RDS missing required fields" =
     all(c("a5ss_cand", "selected_idx", "gel_ctrl_means",
-          "fit_at_1se", "sample_ids_train", "cohort_train", "y_train",
-          "ho_scores") %in% names(ins)),
+          "fit_at_1se", "sample_ids_train", "cohort_train", "y_train"
+          ) %in% names(ins)),
   "6k pool matrix missing required fields" =
     all(c("psi", "ijc", "sjc", "samples") %in% names(ctrl)),
   "dev matrix missing required fields" =
@@ -199,20 +220,22 @@ mu_ctrl_sel     <- ins$gel_ctrl_means[selected_events]
 K_sel           <- ins$K_selected
 beta_sel        <- ins$fit_at_1se$beta[ins$selected_idx]
 intercept_1se   <- ins$fit_at_1se$intercept
-cat(sprintf("insT-LASSO: K=%d selected events\n", K_sel))
+cat(sprintf("%s-LASSO: K=%d selected events\n", SIG_LAB, K_sel))
 
 events_missing <- setdiff(selected_events, colnames(ctrl$psi))
 if (length(events_missing) > 0L) {
-  stop("6k pool matrix missing ", length(events_missing), " insT-selected event(s). ",
-       "Re-run combine_rmats_batches_cand_pool.R.")
+  stop("6k pool matrix missing ", length(events_missing), " ", SIG_LAB, "-selected event(s). ",
+       "Re-run strict_featsel_extract_6k.R.")
 }
 
-# Identify insT GEL cases (positional IDs) from the insT RDS
+# Identify the signature's GEL cases (train + holdout, positional IDs).
+# Variable names say insT but hold the Stem III carriers when SIG = stemIII.
 gel_insT_train_ids <- ins$sample_ids_train[ins$cohort_train == "GEL" &
                                             ins$y_train == 1L]
-gel_insT_ho_ids    <- ins$ho_scores$gel$sample_id
+# RDS files saved before holdout mode existed have no ho_scores: no held-out cases
+gel_insT_ho_ids    <- if (is.null(ins$ho_scores)) character(0) else ins$ho_scores$gel$sample_id
 gel_insT_all_ids   <- c(gel_insT_train_ids, gel_insT_ho_ids)
-cat(sprintf("insT GEL cases: %d (train=%d, holdout=%d)\n",
+cat(sprintf("%s GEL cases: %d (train=%d, holdout=%d)\n", SIG_LAB,
             length(gel_insT_all_ids),
             length(gel_insT_train_ids), length(gel_insT_ho_ids)))
 
@@ -302,32 +325,39 @@ if (length(hd_in_6k) > 0L) {
   hd_prob   <- 1 / (1 + exp(-hd_lin))
   for (i in seq_along(hd_in_6k)) {
     cat(sprintf(
-      "HD ReNU (held-out) insT LASSO P(case): %.4f  (linpred=%+.4f)  sample=%s\n",
-      hd_prob[i], hd_lin[i], hd_in_6k[i]))
+      "HD ReNU (held-out) %s LASSO P(case): %.4f  (linpred=%+.4f)  sample=%s\n",
+      SIG_LAB, hd_prob[i], hd_lin[i], hd_in_6k[i]))
   }
 }
 
-# ---- Clean control cohort for FP analysis: 6k MINUS dev overlap + biallelic + HD --
-# Excludes any sample that could plausibly be a true positive so the FP rate
-# is estimated on genuinely unaffected controls.
-hist_excl_keys   <- unique(c(overlap_keys, biallelic_in_6k, hd_in_6k))
-ctrl_scores_hist <- ctrl_scores[!ctrl_scores$sample_id %in% hist_excl_keys, ,
-                                drop = FALSE]
-cat(sprintf("Clean control cohort (dev + biallelic + HD excluded): %d 6k samples\n",
+# ---- Unmatched control cohort: taken from score_gel_controls_insT.R ---------
+# The scoring script defines the set once (dev overlap, biallelic and HD
+# excluded; one RNA sample per participant). The exclusions don't depend on
+# the signature, so every SIG uses the same set.
+CTRL_SET_RDS <- "outputs/strict_featsel/gel_controls_insT_robustness.rds"
+stopifnot("Run score_gel_controls_insT.R first" = file.exists(CTRL_SET_RDS))
+ctrl_set_ids <- names(readRDS(CTRL_SET_RDS)$ctrl_prob_hist)
+stopifnot("ctrl_prob_hist has no sample names" = length(ctrl_set_ids) > 0L,
+          "Control set samples missing from the 6k matrix" = all(ctrl_set_ids %in% ctrl_scores$sample_id))
+ctrl_scores_hist <- ctrl_scores[match(ctrl_set_ids, ctrl_scores$sample_id), , drop = FALSE]
+cat(sprintf("Unmatched control cohort (from %s): %d 6k samples\n", CTRL_SET_RDS,
             nrow(ctrl_scores_hist)))
 
 # ---- Plot theme ------------------------------------------------------------
-pub_theme <- theme_classic(base_size = 9) +
-  # All text standardised to 9 pt across figure_s6.
+# ---- Text size: one size for all text in every panel (except panel tags) ----
+# Matches figure2.R/figure3.R. geom_text/annotate sizes are in mm, hence / .pt.
+TXT_PT   <- 7
+TXT_GEOM <- TXT_PT / ggplot2::.pt
 
+pub_theme <- theme_classic(base_size = TXT_PT) +
   theme(panel.grid.minor = element_blank(),
         strip.background = element_blank(),
-        strip.text       = element_text(size = 9, face = "bold"),
-        axis.text        = element_text(size = 9),
-        axis.title       = element_text(size = 9),
+        strip.text       = element_text(size = TXT_PT, face = "plain"),
+        axis.text        = element_text(size = TXT_PT),
+        axis.title       = element_text(size = TXT_PT),
         axis.line        = element_line(lineend = "square"),
-        legend.title     = element_text(size = 9),
-        legend.text      = element_text(size = 9),
+        legend.title     = element_text(size = TXT_PT),
+        legend.text      = element_text(size = TXT_PT),
         plot.margin      = margin(2, 2, 2, 2))
 
 # ============================================================================
@@ -399,7 +429,8 @@ print(quant_pct[order(quant_pct$pct_6k), , drop = FALSE],
 # "does 'unquantifiable event' just mean the gene isn't expressed in that
 # sample?". Uses the same per-sample Salmon quant paths as figure2.R /
 # figure_s5.R; 6k cohort has no per-sample TPM available, so skipped there.
-ANNOT_PATH_S4      <- Sys.getenv("ANNOT_CSV",   "outputs/a5ss_candidate_full_table.csv")
+ANNOT_PATH_S4      <- file.path("outputs/strict_featsel",
+                                paste0("a5ss_candidate_table_", SIG, ".csv"))
 QUANT_PATHS_CSV_S4 <- Sys.getenv("QUANT_PATHS", "data/salmon_quant_paths.csv")
 
 if (!file.exists(ANNOT_PATH_S4)) {
@@ -481,7 +512,7 @@ if (!file.exists(ANNOT_PATH_S4)) {
   # .bam -> .quant.genes.sf substitution used by build_salmon_quant_paths.sh).
   # Cached to RDS since it's ~5984 file reads; invalidated on MANIFEST mtime.
   MANIFEST_S4  <- Sys.getenv("MANIFEST_PATH", "data/control_manifest.csv")
-  TOP1_CACHE   <- Sys.getenv("TOP1_CACHE",    "outputs/top1_tpm_6k_cache.rds")
+  TOP1_CACHE   <- Sys.getenv("TOP1_CACHE",    "outputs/strict_featsel/top1_tpm_6k_cache.rds")
   top1_j       <- which(sel_gene == "TOP1")
   if (length(top1_j) == 0L) {
     cat("\n6k TOP1 TPM check skipped: TOP1 not among selected signature events\n")
@@ -610,9 +641,9 @@ panel_c_ann <- data.frame(
   gene_lab   = rep(panel_c_tests$gene_lab, 2L),
   comparison = rep(c("vs Dev ctrl", "vs Dev case"),
                    each = nrow(panel_c_tests)),
-  label      = c(vapply(panel_c_tests$q_ctrl_vs_6k, format_p_sci_s2,
+  label      = c(vapply(panel_c_tests$q_ctrl_vs_6k, format_p_compact_s6,
                         character(1L)),
-                 vapply(panel_c_tests$q_case_vs_6k, format_p_sci_s2,
+                 vapply(panel_c_tests$q_case_vs_6k, format_p_compact_s6,
                         character(1L))),
   x_start    = 1,                           # always vs 6k ctrl
   x_end      = rep(c(2, 3), each = nrow(panel_c_tests)),
@@ -643,8 +674,8 @@ fig_s2a <- ggplot(psi_long, aes(x = group, y = psi, colour = group)) +
             inherit.aes = FALSE,
             colour = panel_c_ann$colour,
             parse  = TRUE,
-            vjust  = -0.2,
-            size   = 9 / .pt) +   # 9 pt via geom_text's mm scale
+            vjust  = -0.5,
+            size   = TXT_GEOM) +
   facet_wrap(~ gene_lab, nrow = 1L, strip.position = "bottom") +
   scale_y_continuous(limits = c(0, 1.32),
                      breaks = c(0, 0.5, 1)) +
@@ -655,8 +686,10 @@ fig_s2a <- ggplot(psi_long, aes(x = group, y = psi, colour = group)) +
   pub_theme +
   theme(axis.text.x   = element_blank(),
         axis.ticks.x  = element_blank(),
-        strip.text          = element_text(size = 9, face = "italic"),
+        strip.text          = element_text(size = TXT_PT, face = "italic",
+                                           angle = 30, hjust = 1, vjust = 1),
         strip.background    = element_blank(),
+        strip.clip          = "off",   # angled gene names extend past their own facet
         strip.placement     = "outside",
         panel.spacing = unit(0.8, "mm"),
         legend.position = "bottom",
@@ -717,8 +750,8 @@ combo_fpr_raw_df <- do.call(rbind, combo_fpr_raw_list)
 cat(sprintf("\nPanel C - FPR by number of sites (n_unmatched_ctrl=%d):\n", n_ctrl_clean))
 print(combo_fpr_df, row.names = FALSE)
 
-cat("\nZero-FP combinations (k=3 to K-1):\n")
-for (k in seq(3L, K_sel - 1L)) {
+cat("\nZero-FP combinations (k=2 to K-1; pairs listed by name):\n")
+for (k in seq(2L, K_sel - 1L)) {
   combos  <- combn(K_sel, k, simplify = FALSE)
   zero_combos <- Filter(function(idx) {
     b      <- beta_sel[idx]
@@ -728,9 +761,9 @@ for (k in seq(3L, K_sel - 1L)) {
   }, combos)
   cat(sprintf("  k=%d: %d zero-FP combination(s) out of %d\n",
               k, length(zero_combos), length(combos)))
-  for (idx in zero_combos) {
-    cat(sprintf("    %s\n", paste(sel_gene_lab[idx], collapse = " + ")))
-  }
+  if (k == 2L)
+    for (idx in zero_combos)
+      cat(sprintf("    %s\n", paste(sel_gene_lab[idx], collapse = " + ")))
 }
 
 # Every C(K_sel, k) combination's FPR shown as its own jittered point
@@ -811,7 +844,7 @@ cases_ids   <- positional_to_plate[gel_insT_all_ids]
 
 GROUP_UC <- "Unmatched controls"
 GROUP_MC <- "Matched controls"
-GROUP_IC <- "insT cases"
+GROUP_IC <- paste(SIG_LAB, "cases")
 
 pca_psi <- rbind(psi_unctrl, psi_matched, psi_cases)
 pca_group <- factor(
@@ -913,8 +946,8 @@ make_pca_plot <- function(df, colour_col, colour_lab, colour_scale = NULL) {
          colour = colour_lab) +
     pub_theme +
     theme(legend.key.size = unit(3, "mm"),
-          legend.text     = element_text(size = 9),
-          legend.title    = element_text(size = 9))
+          legend.text     = element_text(size = TXT_PT),
+          legend.title    = element_text(size = TXT_PT))
   if (!is.null(colour_scale)) p <- p + colour_scale
   p
 }
@@ -1036,7 +1069,7 @@ cat(sprintf("  %s\n",
                           summary_out$panel_a_median_psi[b_levels]),
                   sep = " ", collapse = " | ")))
 n_tests <- length(summary_out$panel_a_q_dev_ctrl_vs_6k) * 2L
-cat(sprintf("  Per-site MWU q (BH/%d): dev-ctrl-vs-6k %d/%d sig at q<0.05; dev-insT-case-vs-6k %d/%d sig\n",
+cat(sprintf(paste0("  Per-site MWU q (BH/%d): dev-ctrl-vs-6k %d/%d sig at q<0.05; dev-", SIG, "-case-vs-6k %d/%d sig\n"),
             n_tests,
             sum(summary_out$panel_a_q_dev_ctrl_vs_6k < 0.05, na.rm = TRUE),
             length(summary_out$panel_a_q_dev_ctrl_vs_6k),

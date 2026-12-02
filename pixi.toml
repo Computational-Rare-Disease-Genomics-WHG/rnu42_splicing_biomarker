@@ -110,6 +110,16 @@ r-biocmanager          = "*"   # for installing GenomeInfoDbData inside pixi-R
 # TLS-intercepting proxy; Rsamtools just reads the FASTA file in-place, no
 # network).
 bioconductor-rsamtools = "*"
+# GO over-representation (go_enrichment_candidates.R). The two data packages
+# download from bioconductor.org in their post-link step; that only works if
+# curl trusts the GEL proxy certificate, so install with:
+#   CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt pixi install
+bioconductor-clusterprofiler = "*"
+"bioconductor-org.hs.eg.db"  = "*"   # dotted names must be quoted in TOML
+"bioconductor-go.db"         = "*"
+# GO enrichment adjusted for A5SS events per gene (go_enrichment_event_adjusted.R).
+# Its dependency geneLenDataBase is also a data package -- same CURL_CA_BUNDLE install.
+bioconductor-goseq = "*"
 
 # ---- Tasks -----------------------------------------------------------------
 # `pixi run <task>` from the repo root.
@@ -121,7 +131,7 @@ smoke-test = """
   echo '--- R version ---' && \
   R --version | head -n 1 && \
   echo '--- R packages (pixi-installed only) ---' && \
-  Rscript -e 'pkgs <- c("ggplot2","ggseqlogo","patchwork","gridExtra","pheatmap","Matrix","Rsamtools","BiocManager"); for (p in pkgs) { ok <- suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))); cat(sprintf("%-15s %s\\n", p, if (ok) "OK" else "FAIL")) }'
+  Rscript -e 'pkgs <- c("ggplot2","ggseqlogo","patchwork","gridExtra","pheatmap","Matrix","Rsamtools","BiocManager","clusterProfiler","org.Hs.eg.db","GO.db","goseq"); for (p in pkgs) { ok <- suppressWarnings(suppressMessages(requireNamespace(p, quietly=TRUE))); cat(sprintf("%-15s %s\\n", p, if (ok) "OK" else "FAIL")) }'
 """
 
 # Sets standard env vars + runs the R script. Use --only to subset.
