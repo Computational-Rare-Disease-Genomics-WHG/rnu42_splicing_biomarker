@@ -15,8 +15,8 @@ which bundles the event coordinates, directions and weights of both signatures.
 | Dataset | Tissue | Samples | Purpose |
 |---------|--------|---------|---------|
 | GEL whole blood | Whole blood | 11 ReNU cases + 33 matched controls; 5,976 unmatched controls | Signature development; specificity in unmatched controls |
-| Nava et al. lymphocytes | Stimulated lymphocyte culture | 19 cases + 21 controls | Co-development cohort (joint fitting with GEL) |
-| iPSC neurons | iPSC-derived neurons | 24 (3 KOLF + 3 ReNU lines × 4 differentiation stages) | Application across neuronal differentiation |
+| Nava et al. lymphocytes | Lymphocytes (PBMC-derived) | 19 cases + 21 controls | Co-development cohort (joint fitting with GEL) |
+| iPSC neurons | iPSC-derived neurons | 24 (3 clones from one n.64_65insT patient line + 3 KOLF2.1J passages, × 4 differentiation stages) | Application across neuronal differentiation |
 | UDN fibroblasts | Primary dermal fibroblasts | 2 n.64_65insT + 13 controls | Application in a second non-blood tissue |
 
 ## Structure
@@ -55,18 +55,30 @@ Each signature produces a single score:
 ```
 P(case) = sigmoid(intercept + Σ_j  β_j · direction_j · (bb_logit_PSI_sample,j − mean bb_logit_PSI_controls,j))
 ```
-where bb_logit_PSI = logit((IJC + 0.5) / (IJC + SJC + 1)) and the control means
-are computed from the cohort's own controls.
+where bb_logit_PSI = logit((IJC + 0.5) / (IJC + SJC + 1)). Control means come
+from each cohort's training controls during development (held-out samples are
+scored against them), and from the new dataset's own controls when a signature
+is applied elsewhere (iPSCs: KOLF at each stage; fibroblasts: the 13 controls).
 
 ## Pipeline dependencies
 
-**Alignment:** nf-core/rnaseq 3.22.2 (STAR + Salmon), run via Seqera Platform
+**Alignment:** GEL whole blood: DRAGEN RNA pipeline (GEL-provided BAMs).
+Lymphocytes: as published (Nava et al.). iPSCs: nf-core/rnaseq 3.22.2 (STAR + Salmon,
+GENCODE v49), run via Seqera Platform. Fibroblasts: STAR 2.7.10a two-pass.
 
-**Splicing:** rMATS-turbo v4.3.0 (`--libType fr-firststrand`, `--anchorLength 1`,
-`--novelSS`)
+**Splicing:** rMATS-turbo v4.3.0 with `--novelSS`, junction-count (JC) output:
+- GEL whole blood and lymphocytes: `--libType fr-firststrand`, `--anchorLength 1`
+  (GENCODE v49 and v46).
+- 5,976 unmatched whole-blood controls: batches of 100 with `--statoff`
+  (GENCODE v49).
+- iPSCs: `--libType fr-unstranded` (launch configs in `03-analysis/`).
+- Fibroblasts: `fr-firststrand` and `fr-secondstrand` preparation runs
+  combined, `--variable-read-length`, `--anchorLength 1`.
 
-**R packages:** tidyverse, glmnet, patchwork, ggsci, ggrepel, pheatmap,
-RColorBrewer, UpSetR, rtracklayer, DESeq2, clusterProfiler
+**R packages:** tidyverse (ggplot2, dplyr, readr, tidyr, stringr, purrr),
+glmnet, patchwork, ggrepel, ggpubr, ggtext, ggsci, eulerr, pheatmap,
+RColorBrewer, scales, poibin, openxlsx, readxl, data.table, goseq,
+clusterProfiler, org.Hs.eg.db, ggseqlogo, Rsamtools
 
 **GEL workspace** (`scripts/gel/`, never run locally): pixi environment
 (`pixi.toml`, workspace root).
