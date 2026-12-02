@@ -46,9 +46,10 @@ non-negative coefficients, case-leave-one-out folds, λ1se.
 - **T-loop (n.64_65insT), 11 events** -- fitted on n.64_65insT training cases
   versus training controls from both cohorts; held-out n.64_65insT cases and
   controls from both cohorts are used for evaluation.
-- **Stem III, 7 events (provisional)** -- fitted on individuals with Stem III
-  variants (HGVS n.75-79) versus controls; one Nava Stem III individual and
-  Nava controls are held out for evaluation.
+- **Stem III, 6 events** -- fitted on individuals with Stem III variants
+  (HGVS n.75-79) versus training controls; one Nava Stem III individual and
+  the same six held-out controls as the T-loop signature (three per cohort)
+  are used for evaluation.
 
 Each signature produces a single score:
 ```

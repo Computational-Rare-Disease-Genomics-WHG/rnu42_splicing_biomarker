@@ -56,6 +56,7 @@ Thumbs.db
 scripts/gel/export_signature_scores_for_coauthor.R
 scripts/gel/list_wb_control_insT_outliers.R
 scripts/gel/donor_variant_check.R
+scripts/gel/donor_variant_get_vcf_paths.py
 scripts/fraser_other_cohort_insT_check.R
 scripts/gel/rmats_recurrence_gel_nava.R
 __pycache__/

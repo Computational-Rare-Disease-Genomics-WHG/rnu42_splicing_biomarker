@@ -36,14 +36,14 @@ into `data/splicing_signature/strict_featsel_export/`:
   C: the same for the 11 signature events. D: T-loop P(case) by cell line and
   DIV. Needs `table1_ipsc_annotated.csv`, `ipsc_insT_signature_scores.rds`,
   the GEL and Nava rMATS summary tables and the per-DIV iPSC rMATS tables.
-- **`figure_s8.R`** — Supplementary Figure S8. A: genome-wide FDR < 0.05 iPSC
+- **`figure_s8.R`** — Supplementary Figure S10. A: genome-wide FDR < 0.05 iPSC
   events by rMATS type (shared concordant / discordant / single DIV). B: per-type
   Fisher OR for the shared concordant fraction. C: the 6 Stem III signature
   events, blood versus iPSC Δlogit-PSI per DIV. D: Stem III P(case) by cell
   line and DIV. Also writes `outputs/strict_featsel/table1_missingness_summary.csv`.
   Needs `table1_ipsc_annotated.csv`, `ipsc_stemIII_signature_scores.rds`, the
   Stem III candidate table and the GENCODE v49 GTF under `data/reference/`.
-- **`figure_s9.R`** — Supplementary Figure S9: both signatures in UDN
+- **`figure_s9.R`** — Supplementary Figure S11: both signatures in UDN
   fibroblasts. A/C: signature-event Δlogit-PSI, blood versus fibroblasts
   (filled = fibroblast FDR < 0.05). B/D: P(case) computed in the script from
   each signature export (same formula as the public `renu-score` tool), on
@@ -55,7 +55,7 @@ into `data/splicing_signature/strict_featsel_export/`:
 - **`figure_s2.R`** — Supplementary Figure S2: iPSC RNA-seq QC (MultiQC
   metrics, DESeq2 PCA). Needs `data/qc/general_stats_table.tsv` and
   `data/qc/star_salmon_deseq2_pca-plot.tsv` only.
-- **`figure_s4_flowchart.R`** — Supplementary Figure S4: flowchart of the
+- **`figure_s4_flowchart.R`** — Supplementary Figure S5: flowchart of the
   T-loop and Stem III candidate-event filtering. Counts come from
   `scripts/gel/figure_s4.R`.
 - **`export_supplementary_tables_xlsx.R`** — builds Tables S1-S5 (T-loop and

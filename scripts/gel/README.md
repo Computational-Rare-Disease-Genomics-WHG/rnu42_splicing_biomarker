@@ -68,35 +68,56 @@ Check:
   exclusion and flags participants with several RNA samples or overlap with
   the development cohort.
 
-## 4. Paper figures
+## 4. Paper figures and reported tests
 
-See each script's own header for its exact input list.
+Script names predate the final figure numbering; the paper figure each one
+makes is given in brackets. See each script's own header for its exact input
+list.
 
-- **`figure1.R`** — Figure 1: variant groups, significant-event overlap, PCA,
+- **`figure1.R`** [Figure 1] — variant groups, significant-event overlap, PCA,
   T-loop Δlogit-PSI scatter. Needs both PSI matrices, `sample_genotype.csv`,
   `nava_severity_labels.csv` → `outputs/figure1_summary.rds`.
-- **`figure2.R`** — Figure 2: T-loop signature (coefficients, P(case) by
+- **`figure2.R`** [Figure 2] — T-loop signature (coefficients, P(case) by
   cohort and genotype, unmatched controls, event table, TPM panel). Needs the
   strict T-loop RDS, `gel_controls_insT_robustness.rds`,
   `gel_controls_psi_strict_pool.rds`, `a5ss_candidate_table_insT.csv` (§6),
   `salmon_quant_paths.csv`, `control_manifest.csv`.
-- **`figure3.R`** — Figure 3: Stem III signature and the combined T-loop +
+- **`figure3.R`** [Figure 3] — Stem III signature and the combined T-loop +
   Stem III heatmap. Needs both strict RDS files,
   `gel_controls_stemIII_robustness.rds`, `gel_controls_psi_strict_pool.rds`,
   `a5ss_candidate_table_stemIII.csv` (§6).
-- **`figure_s3.R`** — Δlogit-PSI scatter, whole blood vs lymphocytes, for events
+- **`explore_sig_by_type_novelty.R`** [Figure S3] — percentage of events
+  quantified in both cohorts that are significant (FDR < 0.05) in each cohort,
+  by rMATS event type and annotated vs novel splice site. Needs both PSI
+  matrices.
+- **`figure_s3.R`** [Figure S4] — Δlogit-PSI scatter, whole blood vs lymphocytes, for events
   significant in both cohorts. Needs both PSI matrices.
-- **`figure_s4.R`** — not a plot: computes the candidate-filtering counts for
-  the Figure S4 flowchart. Needs `figure1_summary.rds` and both strict RDS files.
-- **`figure_s5.R`** — log2(TPM+1) for signature genes not shown in Figures 2/3.
-- **`figure_s6.R [insT|stemIII]`** — specificity in the unmatched whole-blood
+- **`figure_s4.R`** [Figure S5] — not a plot: computes the candidate-filtering
+  counts for the flowchart (drawn locally by `scripts/figure_s4_flowchart.R`). Needs `figure1_summary.rds` and both strict RDS files.
+- **`figure_s5.R`** [Figure S7] — TPM of the T-loop signature genes not shown
+  in Figure 2D (A) and of all Stem III signature genes (B).
+- **`figure_s6.R [insT|stemIII]`** [Figure S8 = `insT`] — specificity in the unmatched whole-blood
   controls: per-site PSI, PCA by age/sex/depth, false positives by number of
   quantified sites.
-- **`figure_s7.R`** — splice-site context of the signature events (SpliceAI
+- **`figure_s7.R`** [Figure S9] — splice-site context of the signature events (SpliceAI
   donor strengths, sequence logos). Needs both candidate tables and
   `data/spliceai_ref_scores/by_chrom`.
-- **`go_enrichment_candidates.R`** — GO over-representation for the concordant
-  T-loop and Stem III candidate genes (reported in the text, not a figure).
+- **`go_enrichment_event_adjusted.R`** — GO over-representation (goseq) for the
+  concordant T-loop and Stem III candidate genes, adjusted for the number of
+  A5SS events per gene; the test reported in the paper (text only) →
+  `outputs/strict_featsel/go_enrichment_event_adjusted.csv`.
+- **`go_enrichment_candidates.R`** — the same test without the per-gene event
+  adjustment (clusterProfiler `enrichGO`).
+- **`ndd_enrichment_candidates.R`** — enrichment of Ensembl G2P Developmental
+  Disorders genes (definitive/strong/moderate) among the concordant candidate
+  and signature genes: Fisher's exact test and logistic regression adjusted
+  for log(A5SS events per gene) → `outputs/strict_featsel/ndd_enrichment_candidates_ddg2p.csv`
+  (text only). Needs both candidate tables, both PSI matrices and
+  `data/DDG2P_2026-10-29.csv`.
+- **`dev_cohort_read_depth.R`** — per-sample sequencing metrics (total reads,
+  mapping, duplicate and rRNA rates, mapped unique reads) for the 44
+  development-cohort samples → `outputs/dev_cohort_read_depth.csv`
+  (anonymous labels, for export).
 
 ## 5. Robustness experiment — null LASSO within batch
 
@@ -118,7 +139,7 @@ Runs in three phases: draw (Desktop) → rMATS statistical test (HPC, LSF array)
   stat` in the rMATS container, A5SS only).
 - **`null_lasso_rmats_stat_array.sh`** — LSF-array wrapper over the
   permutation manifest; idempotent.
-- **`summarise_null_auc.R`** — summary tables and histogram for a
+- **`summarise_null_auc.R`** [Figure S6] — summary tables and histogram for a
   `null_auc_distribution.csv`.
 - **`null_auc_export.R`** — airlock-safe export of the null AUC results
   (default `SAMPLE_TAG=strict_n19v54`).
@@ -140,6 +161,3 @@ Runs in three phases: draw (Desktop) → rMATS statistical test (HPC, LSF array)
   types) reduced to group-level statistics, for airlock.
 - **`export_rnaseq_participants.py`** — participant ID / cohort-role exports
   for airlock requests.
-- **`donor_variant_get_vcf_paths.py`** — finds the germline small-variant VCF
-  for each of the 44 development-cohort samples, for the donor-site variant
-  check.
